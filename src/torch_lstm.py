@@ -1,0 +1,191 @@
+"""Phase 3a: PyTorch sequence-to-sequence LSTM.
+
+Architecture: an LSTM encoder reads a `lookback`-hour window of (price + calendar)
+channels; the final hidden state goes through a small MLP head that emits all 24
+future hours at once (direct multi-horizon, no autoregressive feedback).
+
+Why direct rather than autoregressive: feeding predictions back in compounds error
+across the 24-hour curve and makes the leakage story harder to defend. Emitting the
+whole block in one shot keeps every input strictly historical.
+
+This model is *not* assumed to win. The point of the project is an honest comparison
+against seasonal-naive and gradient boosting under the identical walk-forward harness;
+if the GBM wins, that is the result to report.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from .data import PRICE_COL
+from .windowing import prepare_training_arrays
+
+
+DEFAULT_LOOKBACK = 168  # one week of hourly history
+
+
+class _LSTMNet:
+    """Lazily-constructed torch module. Torch is imported inside the class so the
+    rest of the package (and the Phase 1-2 backtests) run without it installed."""
+
+    def __new__(cls, n_channels: int, hidden: int, layers: int, horizon: int, dropout: float):
+        import torch.nn as nn
+
+        class LSTMForecastNet(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.lstm = nn.LSTM(
+                    input_size=n_channels,
+                    hidden_size=hidden,
+                    num_layers=layers,
+                    batch_first=True,
+                    dropout=dropout if layers > 1 else 0.0,
+                )
+                self.head = nn.Sequential(
+                    nn.Linear(hidden, hidden),
+                    nn.ReLU(),
+                    nn.Dropout(dropout),
+                    nn.Linear(hidden, horizon),
+                )
+
+            def forward(self, x):
+                out, _ = self.lstm(x)
+                return self.head(out[:, -1, :])  # last timestep -> full horizon
+
+        return LSTMForecastNet()
+
+
+class TorchLSTMForecaster:
+    """Seq2seq LSTM implementing the `Forecaster` protocol.
+
+    Refitting this at every one of ~300 walk-forward origins is prohibitively slow on
+    CPU, so it is normally wrapped in `src.refit.PeriodicRefit`, which reuses a model
+    across a fixed number of origins. That is still leakage-free: a model fit on data
+    up to origin T only ever sees the past, whether it is used at T or T+3.
+    """
+
+    def __init__(
+        self,
+        lookback: int = DEFAULT_LOOKBACK,
+        hidden: int = 64,
+        layers: int = 2,
+        dropout: float = 0.1,
+        epochs: int = 60,
+        batch_size: int = 64,
+        lr: float = 1e-3,
+        patience: int = 8,
+        val_frac: float = 0.15,
+        price_col: str = PRICE_COL,
+        seed: int = 0,
+        verbose: bool = False,
+    ):
+        self.lookback = lookback
+        self.hidden = hidden
+        self.layers = layers
+        self.dropout = dropout
+        self.epochs = epochs
+        self.batch_size = batch_size
+        self.lr = lr
+        self.patience = patience
+        self.val_frac = val_frac
+        self.price_col = price_col
+        self.seed = seed
+        self.verbose = verbose
+        self.history_: dict = {}
+
+    def fit(self, history: pd.DataFrame) -> "TorchLSTMForecaster":
+        import torch
+        from torch.utils.data import DataLoader, TensorDataset
+
+        torch.manual_seed(self.seed)
+        np.random.seed(self.seed)
+
+        # Horizon is fixed at fit time by the window construction; the harness always
+        # asks for the same horizon it was configured with.
+        horizon = getattr(self, "_horizon", 24)
+        prep = prepare_training_arrays(
+            history,
+            lookback=self.lookback,
+            horizon=horizon,
+            val_frac=self.val_frac,
+            price_col=self.price_col,
+        )
+        self._scaler = prep["scaler"]
+        self._infer_window = torch.from_numpy(prep["infer_window"])
+
+        ds = TensorDataset(
+            torch.from_numpy(prep["X_train"]), torch.from_numpy(prep["y_train"])
+        )
+        dl = DataLoader(ds, batch_size=self.batch_size, shuffle=True, drop_last=False)
+        X_val = torch.from_numpy(prep["X_val"])
+        y_val = torch.from_numpy(prep["y_val"])
+
+        self.net = _LSTMNet(
+            n_channels=prep["n_channels"],
+            hidden=self.hidden,
+            layers=self.layers,
+            horizon=horizon,
+            dropout=self.dropout,
+        )
+        opt = torch.optim.Adam(self.net.parameters(), lr=self.lr)
+        lossf = torch.nn.MSELoss()
+
+        best_val = float("inf")
+        best_state = None
+        bad_epochs = 0
+        train_curve, val_curve = [], []
+
+        for epoch in range(self.epochs):
+            self.net.train()
+            epoch_loss = 0.0
+            for xb, yb in dl:
+                opt.zero_grad()
+                loss = lossf(self.net(xb), yb)
+                loss.backward()
+                # Exploding gradients are a real risk on spiky price data.
+                torch.nn.utils.clip_grad_norm_(self.net.parameters(), 1.0)
+                opt.step()
+                epoch_loss += loss.item() * xb.shape[0]
+            epoch_loss /= len(ds)
+
+            self.net.eval()
+            with torch.no_grad():
+                val_loss = lossf(self.net(X_val), y_val).item()
+            train_curve.append(epoch_loss)
+            val_curve.append(val_loss)
+
+            if val_loss < best_val - 1e-6:
+                best_val = val_loss
+                best_state = {k: v.detach().clone() for k, v in self.net.state_dict().items()}
+                bad_epochs = 0
+            else:
+                bad_epochs += 1
+                if bad_epochs >= self.patience:
+                    break
+
+            if self.verbose and epoch % 10 == 0:
+                print(f"  epoch {epoch:3d}  train {epoch_loss:.4f}  val {val_loss:.4f}")
+
+        if best_state is not None:
+            self.net.load_state_dict(best_state)
+        self.history_ = {
+            "train_loss": train_curve,
+            "val_loss": val_curve,
+            "best_val": best_val,
+            "epochs_run": len(train_curve),
+        }
+        return self
+
+    def predict(self, horizon: int) -> np.ndarray:
+        import torch
+
+        self.net.eval()
+        with torch.no_grad():
+            scaled = self.net(self._infer_window).numpy().ravel()
+        preds = self._scaler.inverse_transform(scaled)
+        if preds.shape[0] != horizon:
+            raise ValueError(
+                f"model emits {preds.shape[0]} hours but harness asked for {horizon}; "
+                "set _horizon before fit"
+            )
+        return preds

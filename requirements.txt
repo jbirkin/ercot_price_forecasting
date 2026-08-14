@@ -1,0 +1,20 @@
+# Phase 1-2 (core)
+pandas
+numpy
+tzdata  # required on this pyenv build (no system tz database)
+scikit-learn
+matplotlib
+gridstatus
+
+# Phase 5 (dashboard)
+plotly
+dash
+
+# Phase 3 (deep learning)
+# CPU wheels: pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch
+tensorflow-cpu
+
+# Dev
+pytest
+pyarrow
