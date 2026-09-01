@@ -34,7 +34,7 @@ def per_fold_mae(df: pd.DataFrame) -> pd.Series:
 
 def main() -> None:
     base = pd.read_parquet("results/predictions_torch_lstm.parquet")
-    spike = pd.read_parquet("results_spike_test/predictions_torch_lstm.parquet")
+    spike = pd.read_parquet("results/experiments/spike_alpha05/predictions_torch_lstm.parquet")
 
     cmp = pd.DataFrame({"mae_base": per_fold_mae(base), "mae_spike": per_fold_mae(spike)})
     cmp["improvement"] = cmp.mae_base - cmp.mae_spike
@@ -75,7 +75,7 @@ def main() -> None:
     fig.suptitle("Spike-weighted MSE vs. plain MSE — every fold, not just the extremes",
                  fontsize=13, fontweight="bold", y=1.03)
     fig.tight_layout()
-    out_path = Path("results_spike_test") / "all_folds_summary.png"
+    out_path = Path("results/experiments/spike_alpha05") / "all_folds_summary.png"
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     print(f"wrote {out_path}")
 

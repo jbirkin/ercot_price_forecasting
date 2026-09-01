@@ -5,7 +5,7 @@ most, and the 10 where it hurt most, out of the 640-fold real-data comparison.
 
 Per-fold improvement is `mae_base - mae_load` (positive = load helped that fold).
 Reads results/predictions_torch_lstm.parquet (no load, the original real run) and
-results_load_test/predictions_torch_lstm.parquet (exog=("load",), same 640 folds,
+results/experiments/load_90d/predictions_torch_lstm.parquet (exog=("load",), same 640 folds,
 same refit_every=14) — both already on disk, nothing is retrained here.
 
 Colors: `actual` gets the dark reference line (not a competing series). The two LSTM
@@ -73,7 +73,7 @@ def make_grid(cmp: pd.DataFrame, folds: list, base: pd.DataFrame, load: pd.DataF
 
 def main() -> None:
     base = pd.read_parquet("results/predictions_torch_lstm.parquet")
-    load = pd.read_parquet("results_load_test/predictions_torch_lstm.parquet")
+    load = pd.read_parquet("results/experiments/load_90d/predictions_torch_lstm.parquet")
 
     mae_base = per_fold_mae(base)
     mae_load = per_fold_mae(load)
@@ -81,7 +81,7 @@ def main() -> None:
     cmp["improvement"] = cmp.mae_base - cmp.mae_load
     cmp = cmp.sort_values("improvement", ascending=False)
 
-    outdir = Path("results_load_test")
+    outdir = Path("results/experiments/load_90d")
     best = cmp.head(10).index.tolist()
     worst = cmp.tail(10).index.tolist()[::-1]  # worst-first, left to right
 

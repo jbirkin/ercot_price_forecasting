@@ -48,17 +48,19 @@ Models, baseline → ML → DL (each compared honestly under the same backtest):
 
 ## Results
 
-Full-year walk-forward run: **275 folds**, 90-day rolling training window, 24-hour
-horizon, synthetic ERCOT-like prices. Every model sees identical folds.
+Real ERCOT data (`data/ercot.parquet`, 2024-01-01 to 2025-12-31, hourly): **640
+folds**, 90-day rolling training window, 24-hour horizon. Every model sees identical
+folds. Full experiment history and per-model diagnosis lives in `logbook/README.md`;
+this table is the headline snapshot (`results/model_comparison.csv`).
 
 | Model | MAE | RMSE | Spike recall | Capture ratio | Skill vs naive | Fit time |
 |---|---|---|---|---|---|---|
-| seasonal-naive 24h | 24.18 | 71.62 | 0.17 | 0.559 | −8.3% | 0.1s |
-| seasonal-naive 168h | 22.33 | 67.76 | 0.23 | 0.548 | — | 0.1s |
-| ridge | 19.13 | 50.37 | **0.95** | **0.740** | +14.3% | **2s** |
-| gradient boosting | 22.12 | 53.51 | 0.65 | 0.575 | +0.9% | 3416s |
-| **PyTorch LSTM** | **18.56** | **50.08** | 0.83 | 0.722 | **+16.9%** | 2783s |
-| TF temporal CNN | 19.50 | 50.81 | 0.82 | 0.678 | +12.7% | 1763s |
+| **seasonal-naive 24h** | **11.55** | 49.88 | 0.458 | **0.803** | 0% (reference) | 0.1s |
+| seasonal-naive 168h | 14.51 | 53.38 | 0.296 | 0.793 | −25.7% | 0.1s |
+| ridge | 13.15 | 41.17 | 0.358 | 0.839 | −13.9% | 4s |
+| gradient boosting | 12.79 | 43.00 | 0.469 | 0.732 | −10.7% | 583s |
+| PyTorch LSTM | 12.59 | **39.45** | 0.246 | 0.718 | −9.0% | 2027s |
+| TF temporal CNN | 14.16 | 41.31 | 0.094 | 0.398 | −22.6% | 5987s |
 
 *Skill vs naive = MAE improvement over the better seasonal-naive baseline. Capture
 ratio = battery dispatch revenue realised from the forecast, as a fraction of a
@@ -66,48 +68,48 @@ perfect-foresight oracle.*
 
 ### What actually happened
 
-**The LSTM wins on MAE, and it does not matter.** Ridge is 3% worse on MAE but *better*
-on the two things a battery operator is paid for — capture ratio 0.740 vs 0.722 and
-spike recall 0.95 vs 0.83 — and it trains in 2 seconds against 46 minutes. If this were
-a production decision I would ship ridge and keep the LSTM as a research branch.
+**Every built model loses to doing nothing.** "Same hour yesterday" is not a strawman
+baseline here — it beats ridge, gradient boosting, and both neural nets on MAE, and it
+beats everything except ridge on capture ratio. The LSTM comes closest (9% worse on
+MAE) and does win on RMSE, meaning it avoids the single largest misses better than
+naive does, but that doesn't translate into more realized battery revenue.
 
-**Gradient boosting is the negative result.** 57 minutes of compute for +0.9% skill over
-seasonal-naive, worse than ridge on every column. The project README predicted the
-opposite (tree ensembles usually beat LSTMs on tabular-ish price data); on this dataset
-it lost to a linear model. Reported as-is.
-
-**Caveat that limits all of the above:** this is synthetic data. The generator builds
-prices as a largely linear function of net load plus gamma-distributed spikes, which is
-close to linearly separable — that plausibly explains why ridge does so well and why the
-extra capacity buys so little. **This ranking should not be assumed to hold on real
-ERCOT prices.** Phase 4 pulls real data; until then the honest claim is "built and
-benchmarked a forecasting stack", not "forecast ERCOT prices".
+**This is a live, ongoing investigation, not a shipped result.** Two follow-up
+experiments on the LSTM are logged in detail in `logbook/README.md`: feeding it past
+system load as an extra input (a wash on MAE, but a real, diagnosed failure mode — one
+training window containing a single freak $2,215 spike taught the model a spurious
+"this load level implies a mega-spike" rule that misfired on an ordinary high-load day
+weeks later) and a spike-weighted training loss (a clear net loss across all 640
+folds — reweighting the objective made the model more conservative everywhere without
+creating any new information about when spikes actually happen). The current line of
+work is testing whether a training window spanning more than one extreme event fixes
+the load-overfit failure mode.
 
 **Not-quite-identical treatment:** the classical models refit at every origin; the two
 neural models refit every 14 origins (see `src/refit.py`). That is conservative for the
 DL side — fewer refits means staler weights — but it is not an identical protocol, and
 the DL numbers would likely improve slightly under per-origin refitting.
 
-### Where the error lives (`scripts/analyze_misses.py`)
+### Where the error lives (`scripts/analyze_misses.py`, real data)
 
 Averages hide everything that matters in this market. For the LSTM:
 
-- **21% of all absolute error comes from the worst 1% of hours**; 44% from the worst 5%.
-  Forecast quality is a story about a handful of scarcity hours, not about the mean.
-- **Spike recall 0.83 at precision 0.21** — the model cries wolf about 4x for every real
-  spike it catches. For a battery that asymmetry may be acceptable (a false positive
-  costs a suboptimal charge; a false negative misses the day's revenue), which is exactly
-  the F-β reasoning this project uses elsewhere.
-- **When it misses a spike, it is usually close: 82% of missed spikes had a spike
-  predicted within ±3 hours**, only 18% were blind misses. A model that is an hour late
-  is far more useful than one that never saw it coming, and MAE cannot tell them apart.
-- **55% of total error sits in hours 05:00–10:00**, the morning ramp. Hours 7–9 alone
-  carry 37%.
-- **Peaks are systematically under-predicted.** On the worst day the actual peak hit
-  $1,320/MWh against a forecast of $180. That is the expected behaviour of an
-  MSE-trained model on a heavy right tail — the loss function pays it to regress to the
-  mean — and it is the single clearest thing to fix next (quantile loss, or training on
-  a spike-weighted objective).
+- **18% of all absolute error comes from the worst 1% of hours**; 34% from the worst
+  5%. Forecast quality is a story about a handful of scarcity hours, not about the mean.
+- **Spike recall 0.246 at precision 0.353** — on real data the model misses most real
+  spikes rather than crying wolf; it is conservative, not trigger-happy.
+- **When it misses a spike, it is usually blind, not late: 82% of missed spikes had no
+  spike predicted within ±3 hours**, only 18% were near misses. MSE training gives the
+  model no reason to react early to a spike it has never been shown a comparable
+  precedent for.
+- **61% of total error sits in the evening peak, hours 16:00–21:00** — hour 19 alone
+  carries 13%. This is ERCOT's real duck-curve pattern (solar drops off, demand is
+  still high); the synthetic generator used earlier in the project did not reproduce it.
+- **Peaks are systematically under-predicted.** On the worst day (2024-05-08) the
+  actual peak hit $2,215.08/MWh against a forecast of $70.97 — an underprediction of
+  over $2,100. That is the expected behaviour of an MSE-trained model on a heavy right
+  tail (the loss function pays it to regress to the mean), and a spike-weighted loss
+  has since been tried and found not to fix it (see logbook).
 
 ![error by model](results/error_by_model.png)
 ![error by hour](results/error_by_hour.png)
@@ -119,25 +121,28 @@ Averages hide everything that matters in this market. For the LSTM:
 - [x] Phase 1 — data pipeline + baselines + walk-forward backtest + metrics
 - [x] Phase 2 — scikit-learn gradient boosting + ridge + feature engineering
 - [x] Phase 3 — PyTorch LSTM + TensorFlow dilated temporal CNN
-- [ ] Phase 4 — real ERCOT data pull + forecast-miss writeup
+- [x] Phase 4 — real ERCOT data pull + forecast-miss writeup
 - [ ] Phase 5 — Plotly Dash dashboard
 
 All six forecasters run under one harness and are compared on identical folds:
 
 ```bash
-python -m scripts.run_models --quick      # fast smoke run
-python -m scripts.run_models              # full year, all models
+python -m scripts.run_models --quick      # fast smoke run, synthetic data
+python -m scripts.run_models --real       # full backtest, real cached ERCOT data
 python -m scripts.plot_results            # figures from the saved run
 python -m pytest tests/ -q                # leakage + contract tests
 ```
 
-The backtest harness runs **out of the box on synthetic data** (no network needed):
+The backtest harness also runs **out of the box on synthetic data** (no network
+needed), which is what the smoke test and CI use:
 
 ```bash
 python -m scripts.run_backtest          # synthetic data, baselines
 ```
 
-Swap in real ERCOT data once `gridstatus` access is verified (see `src/data.py`).
+Real ERCOT data is pulled via `gridstatus` and cached locally
+(`python -m scripts.pull_data`, see `src/data.py`); the Results table above and the
+`logbook/` are all real-data runs.
 
 ## Setup
 
@@ -167,7 +172,7 @@ scripts/
   run_models.py   # CLI: all six models, one comparison table
   plot_results.py # CLI: figures from a saved run
 tests/
-  test_no_leakage.py  # 12 tests asserting no future data reaches a forecast
+  test_no_leakage.py  # 13 tests asserting no future data reaches a forecast
 ```
 
 ## How leakage is prevented
@@ -178,10 +183,16 @@ asserted (`tests/test_no_leakage.py`, 12 tests):
 - **The harness** refits at every origin on a window that ends strictly before the
   predicted block; folds never overlap.
 - **Features** use lags >= the horizon, so every feature for the next 24h is known at
-  the origin. Exogenous series (load, renewables) are *excluded* — at a real day-ahead
-  origin only ERCOT's published *forecasts* of them are available, and using realised
-  values would leak. Tested by asserting the DL input channels contain price +
-  calendar only.
+  the origin. Exogenous series (load, renewables) are excluded from the DL input
+  channels *by default*, and every channel — price and any requested exog — is built
+  only from the lookback window ending strictly at the origin, never from the horizon
+  being predicted. When an exog series is requested (`--exog load`, currently the only
+  one wired up) it is that series' own *past, already-realized* values, not a
+  clairvoyant peek at the forecast day; a real day-ahead system would substitute
+  ERCOT's published load *forecast* for that same historical window, which this
+  project does not yet have access to (see Open Questions in the logbook). Tested by
+  asserting the DL input channels contain price + calendar only when no exog is
+  requested, and contain exactly the requested columns, in order, when it is.
 - **Scaling** statistics are fit on the training block alone. A test injects a 10,000
   $/MWh spike into the validation tail and asserts the scaler's mean and std do not move.
 - **Validation splits** are chronological, never random.

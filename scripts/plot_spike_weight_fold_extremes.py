@@ -6,7 +6,7 @@ experiment instead of the load-channel one.
     python -m scripts.plot_spike_weight_fold_extremes
 
 Reads results/predictions_torch_lstm.parquet (baseline, alpha=0, the original real
-run) and results_spike_test/predictions_torch_lstm.parquet (alpha=0.05, same 640
+run) and results/experiments/spike_alpha05/predictions_torch_lstm.parquet (alpha=0.05, same 640
 folds, same refit_every=14) — both already on disk.
 """
 from __future__ import annotations
@@ -67,7 +67,7 @@ def make_grid(cmp: pd.DataFrame, folds: list, base: pd.DataFrame, spike: pd.Data
 
 def main() -> None:
     base = pd.read_parquet("results/predictions_torch_lstm.parquet")
-    spike = pd.read_parquet("results_spike_test/predictions_torch_lstm.parquet")
+    spike = pd.read_parquet("results/experiments/spike_alpha05/predictions_torch_lstm.parquet")
 
     mae_base = per_fold_mae(base)
     mae_spike = per_fold_mae(spike)
@@ -75,7 +75,7 @@ def main() -> None:
     cmp["improvement"] = cmp.mae_base - cmp.mae_spike
     cmp = cmp.sort_values("improvement", ascending=False)
 
-    outdir = Path("results_spike_test")
+    outdir = Path("results/experiments/spike_alpha05")
     best = cmp.head(10).index.tolist()
     worst = cmp.tail(10).index.tolist()[::-1]
 

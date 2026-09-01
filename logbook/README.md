@@ -70,8 +70,8 @@ spike hours. This is a clear net loss on every metric that matters, not a mixed
 result.
 
 **Per-fold breakdown confirms it's broad, not one bad block**
-(`scripts/plot_spike_weight_all_folds.py` -> `results_spike_test/all_folds_summary.png`,
-`scripts/plot_spike_weight_fold_extremes.py` -> `results_spike_test/{best,worst}_folds.png`,
+(`scripts/plot_spike_weight_all_folds.py` -> `results/experiments/spike_alpha05/all_folds_summary.png`,
+`scripts/plot_spike_weight_fold_extremes.py` -> `results/experiments/spike_alpha05/{best,worst}_folds.png`,
 `fold_comparison.csv`). Of 640 folds, only 171 (27%) improved; 469 (73%) got worse;
 mean improvement -2.77. The histogram of per-fold improvement is skewed hard negative
 — a long tail of folds losing $20-40 of MAE against a much thinner positive tail. The
@@ -111,8 +111,8 @@ capture ratio (share of the oracle battery-arbitrage profit realized) rose
 cost of some extra false alarms — not a clean win, not a clean loss.
 
 **Per-fold breakdown surfaces the real story
-(`scripts/plot_load_fold_extremes.py`** -> `results_load_test/best_folds.png`,
-`results_load_test/worst_folds.png`, `results_load_test/fold_comparison.csv`).
+(`scripts/plot_load_fold_extremes.py`** -> `results/experiments/load_90d/best_folds.png`,
+`results/experiments/load_90d/worst_folds.png`, `results/experiments/load_90d/fold_comparison.csv`).
 Ranking all 640 folds by `mae_base - mae_load`, the 10 worst folds are dominated by
 one bad training origin: folds 50, 51, 52, 53, 55 (5 of the 10 worst) all come from
 the model refit at fold 42, whose 90-day training window (2024-02-12 to 2024-05-12)
