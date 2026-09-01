@@ -1,0 +1,17 @@
+2026-08-16 11:57:32 - INFO - Fetching document https://www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId=13060&_1786899452
+2026-08-16 11:57:32 - INFO - Requesting https://www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId=13060&_1786899452 with {}
+2026-08-16 11:57:37 - INFO - Fetching document https://www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId=10008&_1786899457
+2026-08-16 11:57:37 - INFO - Requesting https://www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId=10008&_1786899457 with {}
+2026-08-16 11:57:38 - INFO - Fetching https://www.ercot.com/misdownload/servlets/mirDownload?doclookupId=1261377765
+2026-08-16 11:57:38 - INFO - Fetching document https://www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId=13060&_1786899458
+2026-08-16 11:57:38 - INFO - Requesting https://www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId=13060&_1786899458 with {}
+2026-08-16 11:57:44 - INFO - Fetching document https://www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId=10008&_1786899464
+2026-08-16 11:57:44 - INFO - Requesting https://www.ercot.com/misapp/servlets/IceDocListJsonWS?reportTypeId=10008&_1786899464 with {}
+2026-08-16 11:57:44 - INFO - Fetching https://www.ercot.com/misdownload/servlets/mirDownload?doclookupId=1261377765
+2026-08-16 11:57:45 - INFO - Fetching historical load data for year 2024
+2026-08-16 11:57:46 - DEBUG - Changing timezone for DST duplicate at 2024-11-03 01:00:00-06:00
+2026-08-16 11:57:46 - INFO - Fetching historical load data for year 2025
+2026-08-16 11:57:47 - DEBUG - Changing timezone for DST duplicate at 2025-11-02 01:00:00-06:00
+Wrote 17521 rows to data/ercot.parquet
+  range : 2024-01-01 00:00:00-06:00 .. 2025-12-31 00:00:00-06:00
+  cols  : ['price', 'load']

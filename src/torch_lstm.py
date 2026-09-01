@@ -12,6 +12,7 @@ This model is *not* assumed to win. The point of the project is an honest compar
 against seasonal-naive and gradient boosting under the identical walk-forward harness;
 if the GBM wins, that is the result to report.
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -20,15 +21,33 @@ import pandas as pd
 from .data import PRICE_COL
 from .windowing import prepare_training_arrays
 
-
 DEFAULT_LOOKBACK = 168  # one week of hourly history
+
+
+def weighted_mse_loss(
+    pred, target, price_mean: float, price_std: float, threshold: float, alpha: float
+):
+    """Squared error, upweighted on hours where the true price is a spike.
+
+    `pred`/`target` are in the model's own scaled units (mean 0, std 1); `threshold`
+    is a real-dollar cutoff, so `target` must be converted back to dollars before it
+    can be compared to it. `alpha` controls how much extra weight a spike gets: an
+    hour right at `threshold` gets a weight of 1 (same as unweighted MSE), and the
+    weight grows as the true price rises further above it.
+    """
+    target_real = (target * price_std) + price_mean
+    above_threshold = (target_real - threshold).clamp(min=0)
+    weight = 1 + alpha * above_threshold
+    return (weight * (pred - target) ** 2).mean()
 
 
 class _LSTMNet:
     """Lazily-constructed torch module. Torch is imported inside the class so the
     rest of the package (and the Phase 1-2 backtests) run without it installed."""
 
-    def __new__(cls, n_channels: int, hidden: int, layers: int, horizon: int, dropout: float):
+    def __new__(
+        cls, n_channels: int, hidden: int, layers: int, horizon: int, dropout: float
+    ):
         import torch.nn as nn
 
         class LSTMForecastNet(nn.Module):
@@ -76,6 +95,9 @@ class TorchLSTMForecaster:
         patience: int = 8,
         val_frac: float = 0.15,
         price_col: str = PRICE_COL,
+        exog: tuple[str, ...] = (),
+        spike_alpha: float = 0.0,
+        spike_quantile: float = 0.95,
         seed: int = 0,
         verbose: bool = False,
     ):
@@ -89,6 +111,9 @@ class TorchLSTMForecaster:
         self.patience = patience
         self.val_frac = val_frac
         self.price_col = price_col
+        self.exog = exog
+        self.spike_alpha = spike_alpha
+        self.spike_quantile = spike_quantile
         self.seed = seed
         self.verbose = verbose
         self.history_: dict = {}
@@ -109,9 +134,15 @@ class TorchLSTMForecaster:
             horizon=horizon,
             val_frac=self.val_frac,
             price_col=self.price_col,
+            exog=self.exog,
         )
         self._scaler = prep["scaler"]
+        self._scalers = prep["scalers"]
         self._infer_window = torch.from_numpy(prep["infer_window"])
+
+        price_mean, price_std = self._scaler.mean_, self._scaler.std_
+        train_prices_raw = prep["y_train"] * price_std + price_mean
+        spike_threshold = float(np.quantile(train_prices_raw, self.spike_quantile))
 
         ds = TensorDataset(
             torch.from_numpy(prep["X_train"]), torch.from_numpy(prep["y_train"])
@@ -140,7 +171,18 @@ class TorchLSTMForecaster:
             epoch_loss = 0.0
             for xb, yb in dl:
                 opt.zero_grad()
-                loss = lossf(self.net(xb), yb)
+                pred = self.net(xb)
+                if self.spike_alpha > 0:
+                    loss = weighted_mse_loss(
+                        pred,
+                        yb,
+                        price_mean,
+                        price_std,
+                        spike_threshold,
+                        self.spike_alpha,
+                    )
+                else:
+                    loss = lossf(pred, yb)
                 loss.backward()
                 # Exploding gradients are a real risk on spiky price data.
                 torch.nn.utils.clip_grad_norm_(self.net.parameters(), 1.0)
@@ -156,7 +198,9 @@ class TorchLSTMForecaster:
 
             if val_loss < best_val - 1e-6:
                 best_val = val_loss
-                best_state = {k: v.detach().clone() for k, v in self.net.state_dict().items()}
+                best_state = {
+                    k: v.detach().clone() for k, v in self.net.state_dict().items()
+                }
                 bad_epochs = 0
             else:
                 bad_epochs += 1

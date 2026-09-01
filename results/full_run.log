@@ -1,0 +1,26 @@
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+Data: synthetic — 8,760 hours, 2023-01-01 00:00:00-06:00 .. 2023-12-31 23:00:00-06:00
+Walk-forward: train_days=90 horizon=24 step=24
+Folds per model: ~275
+
+  seasonal_naive_24h   MAE   24.180  RMSE   71.618  capture 0.559  (0.1s)
+  seasonal_naive_168h  MAE   22.330  RMSE   67.760  capture 0.548  (0.1s)
+  ridge                MAE   19.132  RMSE   50.373  capture 0.740  (2.0s)
+  gbm                  MAE   22.120  RMSE   53.507  capture 0.575  (3416.1s)
+  torch_lstm           MAE   18.555  RMSE   50.077  capture 0.722  (2782.8s)
+  tf_tcn               MAE   19.496  RMSE   50.815  capture 0.678  (1763.0s)
+
+====================================================================================================
+Backtest summary — lower MAE/RMSE better; capture_ratio and skill closer to 1 better
+====================================================================================================
+                       mae   rmse  spike_threshold  spike_precision  spike_recall  spike_f1  dispatch_realized  dispatch_oracle  dispatch_capture_ratio  fit_seconds                    note  mae_skill_vs_naive
+model                                                                                                                                                                                                           
+seasonal_naive_24h  24.180 71.618           70.842            0.166         0.167     0.166         47,073.901       84,228.166                   0.559        0.100                                      -0.083
+seasonal_naive_168h 22.330 67.760           70.842            0.228         0.230     0.229         46,176.134       84,228.166                   0.548        0.100                                       0.000
+ridge               19.132 50.373           70.842            0.183         0.948     0.307         62,329.481       84,228.166                   0.740        2.000      refit every origin               0.143
+gbm                 22.120 53.507           70.842            0.170         0.645     0.269         48,434.099       84,228.166                   0.575    3,416.100      refit every origin               0.009
+torch_lstm          18.555 50.077           70.842            0.205         0.830     0.328         60,822.283       84,228.166                   0.722    2,782.800  refit every 14 origins               0.169
+tf_tcn              19.496 50.815           70.842            0.184         0.818     0.300         57,065.307       84,228.166                   0.678    1,763.000  refit every 14 origins               0.127
+
+Wrote results/model_comparison.csv, per-model predictions, and run_meta.json

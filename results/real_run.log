@@ -1,0 +1,34 @@
+Data: real ERCOT (data/ercot.parquet) — 17,521 hours, 2024-01-01 00:00:00-06:00 .. 2025-12-31 00:00:00-06:00
+Walk-forward: train_days=90 horizon=24 step=24
+Folds per model: ~640
+
+  seasonal_naive_24h   started 11:58:53 ...
+  seasonal_naive_24h   MAE   11.548  RMSE   49.881  capture 0.803  (0.1s)
+  seasonal_naive_168h  started 11:58:53 ...
+  seasonal_naive_168h  MAE   14.510  RMSE   53.380  capture 0.793  (0.1s)
+  ridge                started 11:58:53 ...
+  ridge                MAE   13.152  RMSE   41.170  capture 0.839  (4.0s)
+  gbm                  started 11:58:57 ...
+  gbm                  MAE   12.788  RMSE   42.996  capture 0.732  (583.1s)
+  torch_lstm           started 12:08:40 ...
+  torch_lstm           MAE   12.588  RMSE   39.451  capture 0.718  (2027.3s)
+  tf_tcn               started 12:42:29 ...
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1786902149.521270 2897622 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1786902151.267487 2897622 port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+  tf_tcn               MAE   14.159  RMSE   41.311  capture 0.398  (5986.8s)
+
+====================================================================================================
+Backtest summary — lower MAE/RMSE better; capture_ratio and skill closer to 1 better
+====================================================================================================
+                       mae   rmse  spike_threshold  spike_precision  spike_recall  spike_f1  dispatch_realized  dispatch_oracle  dispatch_capture_ratio  fit_seconds                    note  mae_skill_vs_naive
+model                                                                                                                                                                                                           
+seasonal_naive_24h  11.548 49.881           67.202            0.458         0.458     0.458         87,946.981      109,576.240                   0.803        0.100                                       0.000
+seasonal_naive_168h 14.510 53.380           67.202            0.294         0.296     0.295         86,877.383      109,576.240                   0.793        0.100                                      -0.257
+ridge               13.152 41.170           67.202            0.402         0.358     0.379         91,917.795      109,576.240                   0.839        4.000      refit every origin              -0.139
+gbm                 12.788 42.996           67.202            0.353         0.469     0.403         80,193.285      109,576.240                   0.732      583.100      refit every origin              -0.107
+torch_lstm          12.588 39.451           67.202            0.353         0.246     0.290         78,724.311      109,576.240                   0.718    2,027.300  refit every 14 origins              -0.090
+tf_tcn              14.159 41.311           67.202            0.275         0.094     0.140         43,600.752      109,576.240                   0.398    5,986.800  refit every 14 origins              -0.226
+
+Wrote results/model_comparison.csv, per-model predictions, and run_meta.json

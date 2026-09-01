@@ -104,6 +104,7 @@ class TFTemporalCNNForecaster:
         patience: int = 8,
         val_frac: float = 0.15,
         price_col: str = PRICE_COL,
+        exog: tuple[str, ...] = (),
         seed: int = 0,
         verbose: bool = False,
     ):
@@ -117,6 +118,7 @@ class TFTemporalCNNForecaster:
         self.patience = patience
         self.val_frac = val_frac
         self.price_col = price_col
+        self.exog = exog
         self.seed = seed
         self.verbose = verbose
         self.history_: dict = {}
@@ -135,8 +137,10 @@ class TFTemporalCNNForecaster:
             horizon=horizon,
             val_frac=self.val_frac,
             price_col=self.price_col,
+            exog=self.exog,
         )
         self._scaler = prep["scaler"]
+        self._scalers = prep["scalers"]
         self._infer_window = prep["infer_window"]
 
         self.model = _build_tcn(

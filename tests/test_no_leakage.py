@@ -158,12 +158,20 @@ def test_scaler_roundtrip():
     np.testing.assert_allclose(s.inverse_transform(s.transform(x)), x)
 
 
-def test_build_channels_excludes_exogenous_columns(df):
-    """Load/renewables must not enter the DL inputs — their future values are unknown
-    at a day-ahead origin, so including them would leak."""
+def test_build_channels_excludes_exogenous_columns_by_default(df):
+    """By default, only price + calendar — no exogenous series unless asked for."""
     ch = build_channels(df.iloc[:200])
     # 1 price channel + 7 calendar features, and nothing else.
     assert ch.shape[1] == 1 + calendar_features(df.index[:200]).shape[1]
+
+
+def test_build_channels_appends_requested_exog_after_price(df):
+    """`exog` columns land right after price, before calendar — so price stays
+    channel 0 (needed for `predict`'s inverse-transform) and calendar stays last."""
+    ch = build_channels(df.iloc[:200], exog=("load",))
+    n_cal = calendar_features(df.index[:200]).shape[1]
+    assert ch.shape[1] == 1 + 1 + n_cal
+    np.testing.assert_allclose(ch[:, 1], df["load"].iloc[:200].to_numpy())
 
 
 def test_inference_window_is_the_tail_of_history(df):

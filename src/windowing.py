@@ -12,6 +12,7 @@ Leakage rules enforced here:
   * Scaling statistics are computed on the training slice **only** and then applied to
     validation/inference. `StandardScaler1D.fit` is never called on future data.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -49,21 +50,25 @@ class StandardScaler1D:
         return np.asarray(x, dtype=np.float64) * self.std_ + self.mean_
 
 
-def build_channels(df: pd.DataFrame, price_col: str = PRICE_COL) -> np.ndarray:
+def build_channels(
+    df: pd.DataFrame, price_col: str = PRICE_COL, exog: tuple[str, ...] = ()
+) -> np.ndarray:
     """Stack the per-hour input channels into an (n_hours, n_channels) array.
 
-    Channel 0 is always the (unscaled) price; the rest are calendar encodings, which
-    are deterministic functions of the timestamp and therefore known for future hours
-    without leaking anything.
+    Channel 0 is always the (unscaled) price. Any names in `exog` are appended next,
+    in order, still unscaled here — scaling happens in `prepare_training_arrays`. The
+    rest are calendar encodings, deterministic functions of the timestamp and therefore
+    known for future hours without leaking anything.
 
-    Exogenous series (load, renewables) are deliberately excluded: at a genuine
-    day-ahead forecast origin their future values are not known, only ERCOT's published
-    *forecasts* of them, which this project does not currently ingest. Including the
-    realised values would leak. See CLAUDE.md.
+    `exog` is for *past* values of a series only (e.g. historical load). At a genuine
+    day-ahead forecast origin, a future exogenous value is not directly observed —
+    only ERCOT's published forecast of it, which this project does not ingest — so
+    nothing here should be asked to supply exogenous values beyond the input window.
     """
     cal = calendar_features(df.index)
     price = df[price_col].to_numpy(dtype=np.float64).reshape(-1, 1)
-    return np.hstack([price, cal.to_numpy(dtype=np.float64)])
+    extra = [df[c].to_numpy(dtype=np.float64).reshape(-1, 1) for c in exog]
+    return np.hstack([price, *extra, cal.to_numpy(dtype=np.float64)])
 
 
 def make_supervised(
@@ -117,6 +122,7 @@ def prepare_training_arrays(
     horizon: int,
     val_frac: float = 0.15,
     price_col: str = PRICE_COL,
+    exog: tuple[str, ...] = (),
 ) -> dict:
     """Full prep for one forecast origin: channels -> windows -> chronological split
     -> scaling fit on the training block only.
@@ -124,18 +130,24 @@ def prepare_training_arrays(
     Returns a dict with scaled arrays, the fitted price scaler (needed to invert
     predictions), and the final input window for inference at this origin.
     """
-    channels = build_channels(history, price_col=price_col)
+    channels = build_channels(history, price_col=price_col, exog=exog)
 
-    # Fit the price scaler on the training portion only. The cut point is computed on
-    # the raw hour axis so it matches the window split below.
+    # Fit on the training portion only. The cut point is computed on the raw hour axis
+    # so it matches the window split below.
     n_hours = channels.shape[0]
     n_windows_est = max(1, n_hours - lookback - horizon + 1)
     n_val_windows = max(1, int(round(n_windows_est * val_frac)))
     train_hour_cut = max(lookback + horizon, n_hours - n_val_windows)
 
-    scaler = StandardScaler1D().fit(channels[:train_hour_cut, 0])
+    # Scaled columns are price (0) plus one per exog name; calendar columns are
+    # never touched since the loop below only visits `cols_to_scale`.
+    cols_to_scale = list(range(len(exog) + 1))
+    scalers = []
     scaled = channels.copy()
-    scaled[:, 0] = scaler.transform(scaled[:, 0])
+    for col in cols_to_scale:
+        s = StandardScaler1D().fit(channels[:train_hour_cut, col])
+        scalers.append(s)
+        scaled[:, col] = s.transform(channels[:, col])
 
     X, y = make_supervised(scaled, lookback=lookback, horizon=horizon)
     X_tr, y_tr, X_va, y_va = train_val_split(X, y, val_frac=val_frac)
@@ -150,6 +162,9 @@ def prepare_training_arrays(
         "X_val": X_va.astype(np.float32),
         "y_val": y_va.astype(np.float32),
         "infer_window": infer_window.astype(np.float32),
-        "scaler": scaler,
+        "scalers": scalers,
+        "scaler": scalers[
+            0
+        ],  # price scaler, kept under the old name for callers that invert predictions
         "n_channels": channels.shape[1],
     }

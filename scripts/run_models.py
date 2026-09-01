@@ -21,7 +21,10 @@ legitimate result and gets reported as one.
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
+import os
+import sys
 import time
 from pathlib import Path
 
@@ -45,6 +48,52 @@ ALL_MODELS = [
 ]
 
 
+def acquire_lock(outdir: Path) -> None:
+    """Refuse to start if another run is already writing to `outdir`.
+
+    A full run is hours long and prints nothing for most of it, so a run that looks
+    dead is usually just buffering. On 2026-08-13 that led to two copies running
+    concurrently for 90 minutes, fighting over the same output files. Cheaper to
+    make the second one refuse to start.
+    """
+    lock = outdir / ".run_models.lock"
+    if lock.exists():
+        try:
+            pid = int(lock.read_text().split()[0])
+        except (ValueError, IndexError):
+            pid = None
+        alive = False
+        if pid is not None:
+            try:
+                os.kill(pid, 0)          # signal 0 tests existence, does not kill
+                alive = True
+            except ProcessLookupError:
+                alive = False            # no such process — stale lock
+            except PermissionError:
+                alive = True             # exists, owned by someone else
+        if alive:
+            sys.exit(
+                f"Another run is active (pid {pid}, lock {lock}).\n"
+                f"If you are sure it is dead, delete the lock and rerun."
+            )
+        print(f"Clearing stale lock from pid {pid} (no such process).")
+        lock.unlink(missing_ok=True)
+    lock.write_text(f"{os.getpid()} {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+    atexit.register(lambda: lock.unlink(missing_ok=True))
+
+
+def checkpoint(rows: list, outdir: Path) -> None:
+    """Write the comparison table as it stands, after every model.
+
+    The previous version wrote results only once every model had finished, so a run
+    that died at hour two left nothing behind — including for the models that had
+    already succeeded.
+    """
+    if not rows:
+        return
+    pd.DataFrame(rows).set_index("model").to_csv(outdir / "model_comparison_partial.csv")
+
+
 def build_factory(name: str, args) -> tuple:
     """Return (factory, note) for a model name. `note` records anything about the run
     that belongs in the results table (e.g. how often a DL model was refit)."""
@@ -61,6 +110,9 @@ def build_factory(name: str, args) -> tuple:
             lambda: GBMForecaster(max_iter=args.gbm_iter),
             "refit every origin",
         )
+    exog = tuple(args.exog)
+    exog_note = f", exog={exog}" if exog else ""
+    spike_note = f", spike_alpha={args.spike_alpha}" if args.spike_alpha else ""
     if name == "torch_lstm":
         from src.torch_lstm import TorchLSTMForecaster
 
@@ -71,11 +123,13 @@ def build_factory(name: str, args) -> tuple:
                     epochs=args.epochs,
                     hidden=args.hidden,
                     verbose=args.verbose,
+                    exog=exog,
+                    spike_alpha=args.spike_alpha,
                 ),
                 refit_every=args.refit_every,
                 horizon=horizon,
             ),
-            f"refit every {args.refit_every} origins",
+            f"refit every {args.refit_every} origins{exog_note}{spike_note}",
         )
     if name == "tf_tcn":
         from src.tf_tcn import TFTemporalCNNForecaster
@@ -87,11 +141,12 @@ def build_factory(name: str, args) -> tuple:
                     epochs=args.epochs,
                     filters=args.filters,
                     verbose=args.verbose,
+                    exog=exog,
                 ),
                 refit_every=args.refit_every,
                 horizon=horizon,
             ),
-            f"refit every {args.refit_every} origins",
+            f"refit every {args.refit_every} origins{exog_note}",
         )
     raise ValueError(f"unknown model: {name}")
 
@@ -109,6 +164,10 @@ def main() -> None:
     ap.add_argument("--gbm-iter", type=int, default=300)
     ap.add_argument("--refit-every", type=int, default=14,
                     help="how many origins a neural model is reused for (see src/refit.py)")
+    ap.add_argument("--exog", nargs="*", default=[],
+                    help="extra past-value columns to feed the DL models, e.g. --exog load")
+    ap.add_argument("--spike-alpha", type=float, default=0.0,
+                    help="torch_lstm only: weight for spike-weighted MSE (see src/torch_lstm.py)")
     ap.add_argument("--periods", type=int, default=24 * 365,
                     help="hours of synthetic data to generate")
     ap.add_argument("--quick", action="store_true",
@@ -118,6 +177,10 @@ def main() -> None:
     ap.add_argument("--out", default="results")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
+
+    # A multi-hour run that buffers its output looks identical to a hung one. Line
+    # buffering costs nothing here and makes progress visible through a tail -f.
+    sys.stdout.reconfigure(line_buffering=True)
 
     if args.quick:
         args.periods = 24 * 150
@@ -140,11 +203,13 @@ def main() -> None:
 
     outdir = Path(args.out)
     outdir.mkdir(exist_ok=True)
+    acquire_lock(outdir)
 
     rows = []
     predictions = {}
     for name in args.models:
         factory, note = build_factory(name, args)
+        print(f"  {name:20s} started {time.strftime('%H:%M:%S')} ...")
         t0 = time.perf_counter()
         try:
             result = walk_forward(
@@ -171,6 +236,11 @@ def main() -> None:
             f"capture {m.get('dispatch_capture_ratio', float('nan')):.3f}  ({elapsed:.1f}s)"
         )
 
+        # Persist as we go: a model that took 57 minutes should survive a crash in the
+        # one that runs after it.
+        checkpoint(rows, outdir)
+        result.to_parquet(outdir / f"predictions_{name}.parquet")
+
     if not rows:
         print("\nNo model completed successfully.")
         return
@@ -192,6 +262,7 @@ def main() -> None:
     print(report.to_string())
 
     report.to_csv(outdir / "model_comparison.csv")
+    (outdir / "model_comparison_partial.csv").unlink(missing_ok=True)  # superseded
     for name, res in predictions.items():
         res.to_parquet(outdir / f"predictions_{name}.parquet")
     meta = {

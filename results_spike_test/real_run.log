@@ -1,0 +1,15 @@
+Data: real ERCOT (data/ercot.parquet) — 17,521 hours, 2024-01-01 00:00:00-06:00 .. 2025-12-31 00:00:00-06:00
+Walk-forward: train_days=90 horizon=24 step=24
+Folds per model: ~640
+
+  torch_lstm           started 12:05:40 ...
+  torch_lstm           MAE   15.361  RMSE   40.886  capture 0.343  (2524.1s)
+
+====================================================================================================
+Backtest summary — lower MAE/RMSE better; capture_ratio and skill closer to 1 better
+====================================================================================================
+              mae   rmse  spike_threshold  spike_precision  spike_recall  spike_f1  dispatch_realized  dispatch_oracle  dispatch_capture_ratio  fit_seconds                                      note
+model                                                                                                                                                                                                
+torch_lstm 15.361 40.886           67.202            0.294         0.165     0.212         37,618.120      109,576.240                   0.343    2,524.100  refit every 14 origins, spike_alpha=0.05
+
+Wrote results_spike_test/model_comparison.csv, per-model predictions, and run_meta.json

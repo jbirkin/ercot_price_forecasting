@@ -17,6 +17,7 @@ understatement of what per-origin refitting would give.
 This mirrors production practice: nobody retrains a network every single day; they
 retrain on a schedule and re-run inference against fresh inputs in between.
 """
+
 from __future__ import annotations
 
 import pandas as pd
@@ -73,9 +74,11 @@ class PeriodicRefit:
     def _refresh_inputs(self, history: pd.DataFrame) -> None:
         """Recompute the model's inference window from the latest history.
 
-        Uses the scaler already fitted at the last refit — deliberately. Re-fitting the
-        scaler on newer data would let post-refit information influence the transform,
-        which is a subtle leak of exactly the kind this project is trying to avoid.
+        Uses the scalers already fitted at the last refit — deliberately. The network's
+        weights were learned in the units those scalers define, and so refitting on
+        newer history would change what a given price or load value maps to. Therefore
+        the same weights would be applied to inputs on a shifted scale. This is a
+        train/inference consistency requirement.
         """
         import numpy as np
 
@@ -83,13 +86,18 @@ class PeriodicRefit:
 
         model = self._model
         lookback = getattr(model, "lookback", None)
-        scaler = getattr(model, "_scaler", None)
-        if lookback is None or scaler is None:
+        scalers = getattr(model, "_scalers", None)
+        if lookback is None or scalers is None:
             return  # not a windowed DL model; nothing to refresh
 
-        channels = build_channels(history, price_col=getattr(model, "price_col", "price"))
+        exog = getattr(model, "exog", ())
+        channels = build_channels(
+            history, price_col=getattr(model, "price_col", "price"), exog=exog
+        )
         scaled = channels.copy()
-        scaled[:, 0] = scaler.transform(scaled[:, 0])
+        for i in range(len(scalers)):
+            scaled[:, i] = scalers[i].transform(channels[:, i])
+
         window = scaled[-lookback:][None, ...].astype(np.float32)
 
         if hasattr(model, "net"):  # torch

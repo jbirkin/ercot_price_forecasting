@@ -1,0 +1,186 @@
+# Logbook
+
+Working documentation for the ERCOT price-forecasting project: what was built, what
+was measured, and why each design decision was taken.
+
+This is deliberately separate from docstrings. Docstrings say what a function does;
+these notes say why it is that shape, what was tried, and what is still untested.
+
+## Conventions
+
+- One document per topic, named `NN-topic.md` so the reading order is obvious.
+- Every number in here must be reproducible from the repo. If a figure is quoted,
+  name the script or command that produced it.
+- Record what is *not* known as carefully as what is. An untested assumption written
+  down is worth more than a confident sentence that turns out to be wrong.
+- Date any claim that could drift (results, library behaviour, data availability).
+
+## Index
+
+| Doc | Covers |
+|---|---|
+| [01-decision-trees.md](01-decision-trees.md) | How a single tree is fitted, worked through on real ERCOT data |
+
+## Open questions
+
+- **Historical load-forecast vintages** are unavailable through gridstatus (retention
+  is 5–7 days). ERCOT's Public Data API is documented as holding ~7 years and would
+  need an account plus subscription key. Not yet attempted.
+- **Deep models may be under-trained** rather than unsuited. `refit_every=14` over a
+  90-day window is a small budget; the gap to the naive baseline is a floor, not a
+  ceiling.
+- **Does a longer/multi-spike training window fix the load single-event overfit**
+  (2026-08-30 entry below)? Untested — would need a window spanning more than one
+  extreme price event to see whether the model can learn load's role is necessary but
+  not sufficient, rather than a direct predictor.
+- **Spike-weighted MSE at alpha=0.05 is a clear net loss** (2026-08-31 entry below).
+  Untested alternatives: a much smaller alpha (the two-fold quick test at 0.01 showed
+  no visible effect either way, so the damage may set in somewhere between 0.01 and
+  0.05); asymmetric loss (only penalize under-prediction on spikes, leave calm-day
+  behavior untouched); quantile loss targeting a high percentile instead of reweighting
+  the mean.
+
+## 2026-08-31 — spike-weighted MSE: full-fold result is a clear net loss
+
+**What changed.** `torch_lstm.py` gained a module-level `weighted_mse_loss(pred,
+target, price_mean, price_std, threshold, alpha)` that upweights squared error on
+hours where the true (unscaled) price exceeds a threshold: `weight = 1 + alpha *
+max(0, price - threshold)`, so the penalty grows linearly with how far above
+threshold the true price is, not just whether it is. `TorchLSTMForecaster` gained
+`spike_alpha` and `spike_quantile` constructor args; the threshold is set from the
+training fold's own `spike_quantile` (default 0.95) price, so it adapts fold to fold
+rather than being a fixed dollar figure. Validation loss (used for early stopping) is
+deliberately left as plain MSE — only the training objective changes. `run_models.py`
+gained a `--spike-alpha` flag, `tf_tcn` untouched (scope kept to the LSTM).
+
+**Quick check on two canonical folds first** (`scripts/spike_weight_quick_test.py`,
+`scripts/plot_spike_weight_comparison.py` -> `results/spike_weight_comparison.png`):
+fold 38 (the $2,215 spike) and fold 156 (the calmest day). At alpha=0.01, both folds
+were nearly indistinguishable from the plain-MSE baseline. At alpha=0.05, fold 38 was
+still flat — weighting a single fold's loss more doesn't fix the lack of an
+informational edge over the naive baseline — and fold 156 got *flatter*, which read
+as a possible win (less noise-chasing) but was only two folds' worth of evidence.
+
+**Full 640-fold real run at alpha=0.05, identical settings to the existing baseline
+(`train_days=90`, `refit_every=14`, `epochs=60`, `lookback=168`).** MAE 15.361 vs
+baseline 12.59 (+22%), RMSE 40.886 vs 39.45, dispatch capture ratio 0.343 vs
+0.718 — roughly half the battery-arbitrage profit realized. Spike recall actually
+*fell* slightly (0.165 vs 0.246 baseline) despite the loss explicitly upweighting
+spike hours. This is a clear net loss on every metric that matters, not a mixed
+result.
+
+**Per-fold breakdown confirms it's broad, not one bad block**
+(`scripts/plot_spike_weight_all_folds.py` -> `results_spike_test/all_folds_summary.png`,
+`scripts/plot_spike_weight_fold_extremes.py` -> `results_spike_test/{best,worst}_folds.png`,
+`fold_comparison.csv`). Of 640 folds, only 171 (27%) improved; 469 (73%) got worse;
+mean improvement -2.77. The histogram of per-fold improvement is skewed hard negative
+— a long tail of folds losing $20-40 of MAE against a much thinner positive tail. The
+baseline-vs-weighted MAE scatter shows where the damage concentrates: the single most
+extreme fold (fold 38, baseline MAE ~255) sits almost exactly on the y=x line —
+spike-weighting did essentially nothing to the one event it was built to fix — while
+the folds pushed furthest above the line (weighting made them worse) are
+low-to-mid-MAE, ordinary days. The mechanism matches the two-fold read: upweighting
+spike hours in the loss makes the model generally more damped/hedging, which barely
+touches genuine extreme events (still no informational edge to exploit) but actively
+hurts the much larger population of days with ordinary, moderate price movement.
+
+**Takeaway:** reweighting the existing MSE objective doesn't help the LSTM predict
+spikes it has no informational basis for predicting; it just trades away accuracy on
+the days it already knew how to handle reasonably well. The fix for spike prediction
+is more likely to be information (more features, longer/multi-spike training windows)
+than a training-objective change.
+
+## 2026-08-30 — past load as a model input: tested, mixed result with a clear cause
+
+**What changed.** `build_channels` gained an `exog` parameter (extra past-value
+columns appended after price, before calendar); `prepare_training_arrays` now fits
+one `StandardScaler1D` per scaled column instead of one hardcoded to column 0;
+`TorchLSTMForecaster` / `TFTemporalCNNForecaster` gained an `exog` constructor arg
+that passes through; `PeriodicRefit._refresh_inputs` rebuilds and rescales all scaled
+columns on refresh, not just price. `run_models.py` gained a `--exog` flag. This
+closes the "past load is untested" open question above — the architecture only ever
+consumed the lookback window, so past load was never a leakage risk, just unimplemented.
+
+**Result: `torch_lstm --exog load`, full 640-fold real-ERCOT run, identical settings
+to the existing baseline (`train_days=90`, `refit_every=14`, `epochs=60`,
+`lookback=168`).** Baseline (no load) MAE 12.59, RMSE 39.45. With load: MAE 13.03
+(+3.5%), RMSE 39.88 — essentially a wash to slightly worse on average. But
+spike recall rose 0.246 -> 0.293, spike precision fell 0.353 -> 0.332, and dispatch
+capture ratio (share of the oracle battery-arbitrage profit realized) rose
+0.718 -> 0.728. Load makes the model react more to real demand-driven spikes at the
+cost of some extra false alarms — not a clean win, not a clean loss.
+
+**Per-fold breakdown surfaces the real story
+(`scripts/plot_load_fold_extremes.py`** -> `results_load_test/best_folds.png`,
+`results_load_test/worst_folds.png`, `results_load_test/fold_comparison.csv`).
+Ranking all 640 folds by `mae_base - mae_load`, the 10 worst folds are dominated by
+one bad training origin: folds 50, 51, 52, 53, 55 (5 of the 10 worst) all come from
+the model refit at fold 42, whose 90-day training window (2024-02-12 to 2024-05-12)
+contains the single worst spike in the dataset — $2,215.08/MWh on 2024-05-08, at a
+load of 64,149 MW. That block's mean improvement is -9.06, far worse than any other
+block, confirming this is one bad model reused across 14 folds, not 5 independently
+bad forecasts (visible in the plot as five near-identical overshoot shapes, pink
+peaking near $210 while actual stays under $90).
+
+**Root cause, verified by retraining origin 42 directly and comparing to the actual
+load on the affected days:** load on the forecast days two weeks later (2024-05-20 to
+05-25) reached 67,700-73,500 MW — *higher* than the 64,149 MW at the training spike —
+while actual price stayed under $90. The model appears to have learned "load this
+high implies a $2,000+ spike" from a training window containing exactly one such
+event, then extrapolated another mega-spike when load climbed past that level again
+for an ordinary reason (rising early-summer demand), which never came. Validation
+loss does not catch this: best_val was 36.999 for the `+load` model vs 40.100 for
+`no-load` on the same window — the `+load` model looked *better* by its own training
+metric while being badly miscalibrated on the thing that mattered. In reality, a
+$2,000+ ERCOT spike requires high load *and* something else to break (thin reserves,
+an outage, a transmission constraint) — load alone is necessary but not sufficient,
+and a single training example can't teach a model that distinction.
+
+Not every block showed this pattern — block 56 and block 140 each contain *both* one
+of the best folds and one of the worst, so day-to-day variation in how well the frozen
+model's training data resembles that day's real conditions is a real, separate effect
+on top of the one-off block-42 failure.
+
+## 2026-08-25 — actual-vs-predicted plot done, new finding
+
+**`scripts/plot_prediction_comparison.py`** — `results/prediction_comparison.png`.
+Two panels: fold 38 (worst spike, actual $2,215) and fold 156 (calmest day, actual
+range $16-29), actual/naive/LSTM/TCN together on each.
+
+**New finding, verified across all 11 calm folds (actual range < $15), not just
+fold 156:** naive's MAE on calm days is $5.52, well below its $11.55 overall average
+— it does best exactly when nothing unusual is happening, as expected. The LSTM's
+calm-day MAE is **$16.58 — worse than its $12.59 overall average.** It isn't only
+failing to react to spikes; on the easiest days in the dataset it actively chases
+noise that isn't there (visible in the plot: temporal CNN swings to $82 on an actual
+range of $16-29). TCN's calm-day MAE (11.83) is better than its overall (14.16), so
+this specific pattern is LSTM-specific, not shared by both neural models.
+- Session covered `torch_lstm` and `tf_tcn` fully (gates, shapes, dilation and its
+  receptive-field gap, training loops, Adam, clipping, early stopping) and ran a real
+  ablation: retrained fold 28's LSTM with gradient clipping disabled and compared both
+  against fold 38. Clipping has a small, real, secondary effect (visible in the 17:00-19:00
+  ramp) but isn't the cause of the flat spike prediction — removing it entirely still tops
+  out around 61 against an actual of 2,215. The dominant cause remains MSE training with
+  no informational edge over the naive baseline.
+
+## 2026-08-25 — weight decay: systematic check + updated plot
+
+Followed up the fold-156-only weight_decay=1e-4 result with a full sweep across all
+9 distinct model instances backing the 11 calm folds (`weight_decay_sweep.py`, not yet
+moved into `scripts/` — currently in scratch). Mean MAE across those 11 folds: 16.58
+(no decay) -> 15.09 (decay), a real but modest ~9% improvement, not the ~43% fold-156
+alone suggested. Helped in 7/11 folds, hurt in 4 — worst case fold 99, where MAE nearly
+doubled (11.66 -> 21.08). 1e-4 is untested against other values; only shown to beat
+zero, not shown to be the best choice.
+
+Also checked the spike side, previously flagged as untested: retrained fold 38's
+backing model (origin 28) with the same decay. MAE 255.14 (no decay) vs 256.41 (decay)
+— a wash, as expected, since the spike-day flatness comes from no informational edge,
+not overfitting, so a fix for the latter doesn't move the former.
+
+**`scripts/plot_prediction_comparison_decay.py`** — `results/prediction_comparison_weight_decay.png`,
+same two folds as the original plot with the decay LSTM added as a dashed line, original
+file left untouched for comparison. Visually confirms the calm-day improvement but also
+shows a real cost not obvious from the MAE number alone: the decay line is choppier in
+the early, genuinely-flat morning hours (0-8) even as it fixes the larger afternoon
+overshoot. Net improvement, not a clean fix.
