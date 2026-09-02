@@ -1,0 +1,13 @@
+{
+  "source": "real ERCOT (data/ercot.parquet)",
+  "train_days": 180,
+  "horizon": 24,
+  "step": 24,
+  "lookback": 168,
+  "refit_every": 14,
+  "epochs": 60,
+  "n_folds": 550,
+  "models": [
+    "torch_lstm"
+  ]
+}

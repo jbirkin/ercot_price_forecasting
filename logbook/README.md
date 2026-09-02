@@ -29,16 +29,94 @@ these notes say why it is that shape, what was tried, and what is still untested
 - **Deep models may be under-trained** rather than unsuited. `refit_every=14` over a
   90-day window is a small budget; the gap to the naive baseline is a floor, not a
   ceiling.
-- **Does a longer/multi-spike training window fix the load single-event overfit**
-  (2026-08-30 entry below)? Untested — would need a window spanning more than one
-  extreme price event to see whether the model can learn load's role is necessary but
-  not sufficient, rather than a direct predictor.
 - **Spike-weighted MSE at alpha=0.05 is a clear net loss** (2026-08-31 entry below).
   Untested alternatives: a much smaller alpha (the two-fold quick test at 0.01 showed
   no visible effect either way, so the damage may set in somewhere between 0.01 and
   0.05); asymmetric loss (only penalize under-prediction on spikes, leave calm-day
   behavior untouched); quantile loss targeting a high percentile instead of reweighting
   the mean.
+- **Why `train_days=180` still underperforms `train_days=90` even excluding its
+  cold-start block** (2026-09-01 entry below). Two untested, undistinguished causes:
+  `epochs=60` may be insufficient for a training set twice the size (under-convergence,
+  not more information), or the extra months dilute recent signal with
+  less-representative older grid conditions. Would need an epoch sweep at
+  `train_days=180` (does more training time close the gap?) to tell them apart.
+
+## 2026-09-01 — train_days=180 doesn't beat train_days=90 once test dates match
+
+**What changed.** No code — ran `torch_lstm --exog load --train-days 180`
+(`--refit-every`, `--epochs`, `--lookback` unchanged) as a follow-up to the 2026-08-30
+load experiment, to test whether a training window spanning more than one extreme
+price event fixes the single-spike overfit diagnosed there (origin 42's 90-day window
+containing only the $2,215.08 spike). Full run: 550 folds, `results/experiments/load_180d/`.
+
+**First read of the raw numbers looked like a big win — MAE 12.590, RMSE 25.427
+(vs. the 90-day+load run's MAE 13.03, RMSE 39.88) — but this was a same-model,
+different-test-set comparison, not a fair one.** A longer training window pushes the
+first forecastable date later: the 180-day run's test set starts 2024-06-29, the
+90-day run's starts 2024-03-31. That gap excludes the two largest spikes in the
+dataset — $2,215.08 (2024-05-08) and $1,519.63 (2024-05-26) — from the 180-day run's
+test set entirely; they become pure training data, never scored against. Since RMSE is
+dominated by the largest squared errors, removing the two worst days from the test set
+shrinks RMSE by construction, independent of whether the model learned anything.
+
+**Re-scored all three runs (baseline, 90-day+load, 180-day+load) on the shared test
+window (2024-06-29 onward) via `src.metrics.summarize` on the date-filtered
+predictions** — no new script, done inline:
+
+| | MAE | RMSE | spike recall | capture ratio |
+|---|---|---|---|---|
+| baseline (90d, no load) | 11.119 | 23.859 | 0.232 | 0.695 |
+| 90-day + load | 11.168 | 23.782 | 0.303 | 0.736 |
+| 180-day + load | 12.590 | 25.427 | 0.300 | 0.702 |
+
+On matched dates, **180-day+load is worse than 90-day+load on every column**, and
+worse than the no-load baseline on MAE/RMSE too. The multi-spike-window hypothesis
+does not hold: doubling the training window did not fix the single-spike overfit
+problem it was meant to address, and cost accuracy elsewhere.
+
+**A secondary, cleaner finding fell out of doing this fairly.** On the shared window,
+90-day+load is a real, not mixed, win over the no-load baseline: +31% spike recall and
++5.9% capture ratio for ~0% MAE/RMSE cost. The original "mixed result" verdict from
+the 2026-08-30 entry (full 640-fold, +3.5% MAE) was measuring across a test set that
+included the block-42 failure window; on this later slice, where that failure isn't
+present, load looks unambiguously good.
+
+**Takeaway, and a general lesson:** a walk-forward backtest's training-window length
+doesn't just change how much data a model sees — it changes which dates are even
+eligible to become test targets, because the first fold can't start until one full
+window has elapsed. Two "full backtests" run at different `train_days` are not
+comparable on their own reported aggregate metrics; they have to be re-scored on their
+common date range first.
+
+**Why the 180-day window underperforms, part 1: a severe cold start.** The very first
+fitted model (trained on 2024-01-01 to 2024-06-29, backing folds 0-13) is
+catastrophically miscalibrated — MAE 36.11 for that block vs. 7.85 for the very next
+one (folds 14-27, two weeks later). Looking directly at 2024-07-02 (one of the worst
+days in that block): the model isn't missing a spike, it's grossly overpredicting an
+ordinary day across nearly every hour (predicted $90-150/MWh against an actual range
+of $11-50). Block 3 (folds 28-41, MAE 17.63) is still elevated before settling to a
+stable ~$12 MAE from block 4 onward — this specific model configuration takes roughly
+a month of refit cycles to stop being actively harmful.
+
+**Part 2: a persistent gap survives even with the cold-start block excluded.**
+Dropping folds 0-13 entirely and re-comparing on the identical remaining hours:
+
+| | MAE | RMSE | capture ratio |
+|---|---|---|---|
+| 90-day + load (same hours) | 11.190 | 24.001 | 0.737 |
+| 180-day + load (cold-start block excluded) | 11.976 | 24.807 | 0.701 |
+
+Still worse on every column, just less dramatically (MAE +7%, capture −4.9pp instead
+of the raw run's confounded numbers). Two untested candidate causes, not yet
+distinguished: `epochs=60` was never re-tuned for a training set twice the size, so the
+180-day model may simply be under-converged rather than better-informed; or the extra
+months pull in more stale/less-representative grid conditions (seasonal mix, load
+growth) that dilute signal from data near the forecast date rather than adding useful
+spike diversity. Either way, the practical conclusion for this project is the same:
+**more training data is not free here** — it costs training budget or recency, and in
+this run it paid both costs without delivering the multi-spike benefit it was tested
+for.
 
 ## 2026-08-31 — spike-weighted MSE: full-fold result is a clear net loss
 
