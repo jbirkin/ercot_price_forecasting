@@ -16,6 +16,10 @@ Real-data notes (verified against gridstatus 0.36.0, ERCOT):
     do NOT backfill 1-2 years in this version, so historical renewables generation is
     not included. ``net_load`` features therefore fall back to load alone. This is an
     honest data-availability limitation, not a modelling choice.
+  * Temperature: pulled separately from Open-Meteo's historical archive
+    (``archive-api.open-meteo.com``, ERA5 reanalysis), not gridstatus/ERCOT. Free, no
+    API key, full multi-year backfill. Single Houston point (29.76, -95.37), matching
+    the Houston price hub rather than the system-wide load.
 """
 from __future__ import annotations
 
@@ -139,21 +143,85 @@ def load_ercot_load(start: str, end: str) -> pd.DataFrame:
     return df[["load"]]
 
 
+def load_weather(start: str, end: str, location: str = "houston") -> pd.DataFrame:
+    """Fetch hourly temperature for `location` over [start, end) from Open-Meteo's
+    free historical archive (ERA5 reanalysis; no API key, full multi-year backfill).
+
+    Returns a DataFrame indexed by tz-aware hourly timestamp with a single
+    ``temp_c`` column.
+
+    Open-Meteo's free tier is occasionally flaky (observed: 502s and read timeouts
+    on ~1 in 3 calls during development), so this retries a few times before giving up.
+    """
+    import time
+
+    import requests
+
+    coords = {"houston": (29.76, -95.37)}
+    lat, lon = coords[location]
+    start_ts, end_ts = pd.Timestamp(start), pd.Timestamp(end)
+
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "start_date": start_ts.strftime("%Y-%m-%d"),
+        "end_date": end_ts.strftime("%Y-%m-%d"),
+        "hourly": "temperature_2m",
+        "timezone": "UTC",
+    }
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            resp = requests.get(
+                "https://archive-api.open-meteo.com/v1/archive",
+                params=params,
+                timeout=30,
+            )
+            resp.raise_for_status()
+            break
+        except requests.exceptions.RequestException as exc:
+            last_exc = exc
+            time.sleep(2 * (attempt + 1))
+    else:
+        raise last_exc
+    hourly = resp.json()["hourly"]
+
+    # Requested in UTC rather than local time: UTC has no DST transitions, so there is
+    # no ambiguous/nonexistent local hour to resolve (unlike America/Chicago, where an
+    # earlier version of this function collided the nonexistent spring-forward hour
+    # with its neighbour and silently dropped the ambiguous fall-back hour).
+    idx = pd.to_datetime(hourly["time"]).tz_localize("UTC")
+    df = pd.DataFrame({"temp_c": hourly["temperature_2m"]}, index=idx)
+    # Parsed in UTC to sidestep DST ambiguity (see above), but converted back to
+    # Central time before returning: joining a UTC-indexed frame onto the
+    # Central-time price/load frame would otherwise silently relabel the whole
+    # combined index as UTC, breaking any hour-of-day logic downstream
+    # (e.g. scripts/analyze_misses.py's error-by-hour breakdown) that assumes
+    # ERCOT's own local settlement time. Must be the exact same tz name
+    # ("US/Central", not the equivalent "America/Chicago") that
+    # load_ercot_prices/load_ercot_load use — pandas treats those as distinct tz
+    # objects, and .join() silently falls back to UTC when they don't match.
+    df = df.tz_convert("US/Central")
+    bound_tz = df.index.tz
+    return df.loc[start_ts.tz_localize(bound_tz) : end_ts.tz_localize(bound_tz)]
+
+
 def load_ercot_dataset(
     start: str,
     end: str,
     location: str = "HB_HOUSTON",
     with_load: bool = True,
+    with_weather: bool = False,
 ) -> pd.DataFrame:
-    """Assemble the modelling frame: day-ahead hub price + (optional) system load.
+    """Assemble the modelling frame: day-ahead hub price + optional load + weather.
 
-    Joins load onto the price index (left join on the hourly timestamp). Renewables
-    generation is intentionally absent — see the module docstring for why it is not
-    historically retrievable through gridstatus 0.36.
+    Joins each series onto the price index (left join on the hourly timestamp).
+    Renewables generation is intentionally absent — see the module docstring for why
+    it is not historically retrievable through gridstatus 0.36.
     """
-    prices = load_ercot_prices(start, end, location=location)
-    if not with_load:
-        return prices
-    load = load_ercot_load(start, end)
-    df = prices.join(load, how="left")
+    df = load_ercot_prices(start, end, location=location)
+    if with_load:
+        df = df.join(load_ercot_load(start, end), how="left")
+    if with_weather:
+        df = df.join(load_weather(start, end), how="left")
     return df

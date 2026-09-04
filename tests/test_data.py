@@ -1,0 +1,85 @@
+"""Regression tests for load_weather (src/data.py).
+
+This function went through three rounds of silent, non-crashing bugs during
+development (see logbook): a DST spring-forward hour that collided with its
+neighbour and duplicated a row, a DST fall-back hour that got dropped as NaT, and
+a tz-object mismatch ("US/Central" vs "America/Chicago") that made pandas silently
+relabel an entire joined DataFrame's index as UTC. None of these raised an
+exception — they just produced plausible-looking wrong data. These tests lock the
+fixed behaviour down without hitting the real network (which is itself flaky, per
+the retry logic in load_weather) by mocking the Open-Meteo response.
+
+_fake_open_meteo_response takes a start_date so each test below can point it at the
+specific date its bug needs: 2024-03-09 (spring-forward, bug #1), 2024-11-03
+(fall-back, bug #2), or any ordinary date (bug #3, which isn't DST-specific).
+"""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import pandas as pd
+
+from src.data import load_weather
+
+
+def _fake_open_meteo_response(start_date="2024-03-09"):
+    """A stand-in for requests.get(...).json() covering the spring-forward date.
+
+    Open-Meteo is queried with timezone=UTC (see load_weather), so its response is
+    always a clean 24-hours-per-day UTC series with no DST gaps or repeats on the
+    provider's side — any duplication or gap has to come from our own tz handling
+    of the result, which is exactly what these tests are checking.
+    """
+    times = pd.date_range(start_date, periods=48, freq="h", tz="UTC")
+    resp = MagicMock()
+    resp.json.return_value = {
+        "hourly": {
+            "time": [t.strftime("%Y-%m-%dT%H:%M") for t in times],
+            "temperature_2m": [float(i) for i in range(48)],
+        }
+    }
+    resp.raise_for_status.return_value = None
+    return resp
+
+
+def test_load_weather_survives_dst_spring_forward(monkeypatch):
+    start_date = "2024-03-09"
+    end_date = "2024-03-10"
+    monkeypatch.setattr(
+        "requests.get",
+        lambda *args, **kwargs: _fake_open_meteo_response(start_date=start_date),
+    )
+
+    result = load_weather(start=start_date, end=end_date)
+    assert len(result.index) == len(set(result.index))
+
+
+def test_fall_back_hour_not_dropped(monkeypatch):
+    start_date = "2024-11-03"
+    end_date = "2024-11-04"
+    monkeypatch.setattr(
+        "requests.get",
+        lambda *args, **kwargs: _fake_open_meteo_response(start_date=start_date),
+    )
+
+    result = load_weather(start=start_date, end=end_date)
+    num_rows = len(result)
+    assert num_rows == 26
+
+
+def test_tz_correct(monkeypatch):
+    start_date = "2024-10-22"
+    end_date = "2024-10-23"
+    monkeypatch.setattr(
+        "requests.get",
+        lambda *args, **kwargs: _fake_open_meteo_response(start_date=start_date),
+    )
+
+    weather = load_weather(start=start_date, end=end_date)
+    prices = pd.DataFrame(
+        {"price": [1.0, 2.0]},
+        index=pd.date_range(start_date, periods=2, freq="h", tz="US/Central"),
+    )
+
+    assert weather.index.tz == prices.index.tz

@@ -1,12 +1,12 @@
-"""Fetch and cache real ERCOT day-ahead hub prices (+ system load) via gridstatus.
+"""Fetch and cache real ERCOT day-ahead hub prices (+ load, + weather).
 
     python -m scripts.pull_data --start 2024-01-01 --end 2025-12-31
+    python -m scripts.pull_data --start 2024-01-01 --end 2025-12-31 --with-weather
 
-Verified against gridstatus 0.36.0 — prices come from the yearly DAM SPP archive
-(get_dam_spp) and load from the settled load-history archive
-(get_hourly_load_post_settlements). See src/data.py for the API notes. Historical
-wind/solar generation is not available through this version, so it is not pulled.
-Output is written to data/ercot.parquet (gitignored).
+Prices/load verified against gridstatus 0.36.0 — see src/data.py for the API notes.
+Historical wind/solar generation is not available through gridstatus, so it is not
+pulled. Weather (temp_c) comes from Open-Meteo's free historical archive instead,
+not gridstatus/ERCOT. Output is written to data/ercot.parquet (gitignored).
 """
 from __future__ import annotations
 
@@ -22,11 +22,16 @@ def main() -> None:
     ap.add_argument("--end", required=True)
     ap.add_argument("--location", default="HB_HOUSTON")
     ap.add_argument("--no-load", action="store_true", help="skip exogenous load")
+    ap.add_argument("--with-weather", action="store_true", help="add Houston temp_c")
     ap.add_argument("--out", default="data/ercot.parquet")
     args = ap.parse_args()
 
     df = load_ercot_dataset(
-        args.start, args.end, location=args.location, with_load=not args.no_load
+        args.start,
+        args.end,
+        location=args.location,
+        with_load=not args.no_load,
+        with_weather=args.with_weather,
     )
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -5,6 +5,7 @@ tzdata  # required on this pyenv build (no system tz database)
 scikit-learn
 matplotlib
 gridstatus
+requests  # Open-Meteo historical weather pull (src/data.py:load_weather)
 
 # Phase 5 (dashboard)
 plotly

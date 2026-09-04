@@ -130,7 +130,7 @@ All six forecasters run under one harness and are compared on identical folds:
 python -m scripts.run_models --quick      # fast smoke run, synthetic data
 python -m scripts.run_models --real       # full backtest, real cached ERCOT data
 python -m scripts.plot_results            # figures from the saved run
-python -m pytest tests/ -q                # leakage + contract tests
+python -m pytest tests/ -q                # leakage, loss-function, and data tests
 ```
 
 The backtest harness also runs **out of the box on synthetic data** (no network
@@ -173,12 +173,14 @@ scripts/
   plot_results.py # CLI: figures from a saved run
 tests/
   test_no_leakage.py  # 13 tests asserting no future data reaches a forecast
+  test_losses.py      # 4 tests locking in weighted_mse_loss's spike-weighting behaviour
+  test_data.py        # 3 tests locking in load_weather's DST/timezone handling
 ```
 
 ## How leakage is prevented
 
 This is the part that makes the numbers mean anything, so it is tested rather than
-asserted (`tests/test_no_leakage.py`, 12 tests):
+asserted (`tests/test_no_leakage.py`, 13 tests):
 
 - **The harness** refits at every origin on a window that ends strictly before the
   predicted block; folds never overlap.
