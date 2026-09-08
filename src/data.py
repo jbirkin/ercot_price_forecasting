@@ -21,11 +21,11 @@ Real-data notes (verified against gridstatus 0.36.0, ERCOT):
     API key, full multi-year backfill. Single Houston point (29.76, -95.37), matching
     the Houston price hub rather than the system-wide load.
 """
+
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-
 
 PRICE_COL = "price"
 
@@ -48,11 +48,11 @@ def make_synthetic_prices(
 
     hour = idx.hour.to_numpy()
     dow = idx.dayofweek.to_numpy()
+    doy = idx.dayofyear.to_numpy()
 
     # Diurnal load shape: morning + evening peaks, overnight trough.
-    diurnal = (
-        10 * np.sin((hour - 7) / 24 * 2 * np.pi)
-        + 6 * np.sin((hour - 18) / 24 * 2 * np.pi)
+    diurnal = 10 * np.sin((hour - 7) / 24 * 2 * np.pi) + 6 * np.sin(
+        (hour - 18) / 24 * 2 * np.pi
     )
     weekend = np.where(dow >= 5, -8.0, 0.0)
     renewables = np.clip(
@@ -67,6 +67,13 @@ def make_synthetic_prices(
     noise = rng.normal(0, 5, periods)
     price = base + noise
 
+    # add temperature in degrees Celsius
+    temp_mean, temp_std = 21.8, 7.4
+    temp_min, temp_max = -8.8, 37.5
+    temp_c = np.cos((doy - 210) / 365 * 2 * np.pi) * (temp_max - temp_min) / 2 + (
+        temp_mean
+    )
+
     # Scarcity spikes when net load is high.
     spike_mask = net_load > np.quantile(net_load, 0.97)
     price[spike_mask] += rng.gamma(shape=2.0, scale=120.0, size=spike_mask.sum())
@@ -76,7 +83,7 @@ def make_synthetic_prices(
     price[neg_mask] -= rng.gamma(shape=2.0, scale=20.0, size=neg_mask.sum())
 
     return pd.DataFrame(
-        {PRICE_COL: price, "load": load, "renewables": renewables},
+        {PRICE_COL: price, "load": load, "temp_c": temp_c, "renewables": renewables},
         index=idx,
     )
 
