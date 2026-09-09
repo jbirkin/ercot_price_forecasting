@@ -41,6 +41,42 @@ these notes say why it is that shape, what was tried, and what is still untested
   not more information), or the extra months dilute recent signal with
   less-representative older grid conditions. Would need an epoch sweep at
   `train_days=180` (does more training time close the gap?) to tell them apart.
+- **`load + temp_c` beats the README's headline no-exog torch_lstm result on
+  MAE/RMSE/capture** (2026-09-09 entry below). Not yet decided whether to promote it
+  to the headline table — it costs 75% more fit time for the gain, and the headline
+  currently exists specifically to show "every model loses to naive," which this
+  result doesn't change (naive is still better on MAE).
+
+## 2026-09-09 — temp_c (Open-Meteo weather) as an exog channel: modest, real win
+
+**What changed.** Added a new data source (`src/data.py:load_weather`, Open-Meteo's
+free historical archive — Houston point, no API key) and ran
+`torch_lstm --exog load temp_c` at identical settings to the existing `load_90d`
+baseline (`train_days=90 refit_every=14 epochs=60`, real data, same 640 folds), so
+this is directly comparable without any date-matching — unlike the train_days=180
+comparison below, both runs share the exact same fold structure and test dates.
+
+| | MAE | RMSE | spike recall | spike precision | capture ratio | fit time |
+|---|---|---|---|---|---|---|
+| load only (`results/experiments/load_90d/`) | 13.029 | 39.881 | 0.293 | 0.332 | 0.728 | 1,875.5s |
+| load + temp_c (`results/experiments/load_temp_90d/`) | 12.545 | 39.357 | 0.279 | 0.343 | 0.737 | 3,281.0s |
+
+**Result: a modest, real improvement, not a wash.** MAE down 3.7% (13.029 → 12.545),
+RMSE down 1.3%, capture ratio up (0.728 → 0.737). Spike detection is close to a wash —
+recall fell slightly (0.293 → 0.279) while precision rose (0.332 → 0.343), so the model
+catches marginally fewer real spikes but false-alarms less; spike F1 barely moves
+(0.311 → 0.307). This is also better than the current README headline torch_lstm
+number (no-exog: MAE 12.587, RMSE 39.451, capture 0.718) on every metric except spike
+recall, which the no-exog model doesn't track meaningfully differently either.
+
+**Cost note.** Fit time rose 75% for one extra input channel (1,875.5s → 3,281.0s),
+more than the "slightly more compute" expected going in — worth remembering before
+adding further exog channels casually.
+
+**Getting temp_c into the pipeline was its own multi-bug story** (DST spring-forward
+collision, DST fall-back hour silently dropped, a tz-object identity mismatch that
+made a join silently relabel to UTC) — see `tests/test_data.py` and the commit history
+for `src/data.py`, not repeated here since none of it affects this result's validity.
 
 ## 2026-09-01 — train_days=180 doesn't beat train_days=90 once test dates match
 
