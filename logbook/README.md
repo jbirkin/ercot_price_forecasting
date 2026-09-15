@@ -41,11 +41,63 @@ these notes say why it is that shape, what was tried, and what is still untested
   not more information), or the extra months dilute recent signal with
   less-representative older grid conditions. Would need an epoch sweep at
   `train_days=180` (does more training time close the gap?) to tell them apart.
+- **`tf_tcn` is not reproducible under re-run** (2026-09-15 entry below). `src/tf_tcn.py`
+  seeds TF and numpy but not op determinism, so every run trains a different model. Fixing
+  it (`tf.config.experimental.enable_op_determinism()` plus constrained threading) is
+  untried, and would pin future runs without recovering any past number. Unknown how wide
+  the run-to-run spread is.
+- **`results/` is a shared mutable output directory** — `--out` defaults to it, so any run
+  overwrites the previous run's predictions, and they are gitignored so nothing is
+  recoverable. This has now caused one real data-consistency incident. The
+  `results/experiments/<name>/` convention exists but the default path does not follow it.
 - **`load + temp_c` beats the README's headline no-exog torch_lstm result on
   MAE/RMSE/capture** (2026-09-09 entry below). Not yet decided whether to promote it
   to the headline table — it costs 75% more fit time for the gain, and the headline
   currently exists specifically to show "every model loses to naive," which this
   result doesn't change (naive is still better on MAE).
+
+## 2026-09-15 — five of six models reproduce exactly on re-run; `tf_tcn` does not
+
+**Why this ran.** `results/` had accumulated prediction files from three different runs
+(the headline 640-fold run, a `--quick --real` 670-fold run, and a synthetic smoke test),
+because `--out` defaults to `results/` and every run silently overwrites the last. The
+prediction parquets are gitignored, so the headline run's were unrecoverable. Re-ran the
+full headline backtest (`python -m scripts.run_models --real`, all defaults, six models,
+~2.5h wall clock) to get one internally consistent set before building the dashboard on
+top of it.
+
+**Result: the seeds hold for five models, not for the sixth.**
+
+| | committed | re-run | delta |
+|---|---|---|---|
+| tf_tcn MAE | 14.159 | 13.973 | −0.185 |
+| tf_tcn RMSE | 41.311 | 41.851 | +0.540 |
+| tf_tcn capture ratio | 0.398 | 0.345 | −0.053 |
+| tf_tcn spike recall | 0.094 | 0.126 | +0.033 |
+| tf_tcn fit_seconds | 5,986.8 | 3,080.8 | −2,906.0 |
+
+`seasonal_naive_24h`, `seasonal_naive_168h`, `ridge`, `gbm` and `torch_lstm` all came back
+bit-for-bit identical on MAE/RMSE/capture; only their `fit_seconds` moved, which is
+wall-clock noise. So this is not general flakiness — it is specific to the TensorFlow model.
+
+**Cause.** `src/tf_tcn.py` calls `tf.random.set_seed(seed)` and `np.random.seed(seed)`.
+That is enough for PyTorch (`torch.manual_seed` makes `torch_lstm` reproducible), but not
+for TensorFlow on CPU, which also needs `tf.config.experimental.enable_op_determinism()`
+and usually constrained intra/inter-op threading — multithreaded float reductions
+accumulate in nondeterministic order. The halved fit time is the tell: early stopping fired
+at a very different epoch, so this is a genuinely different trained model, not rounding
+drift.
+
+**What it means for the numbers.** Any single `tf_tcn` figure in this repo is one draw from
+a distribution, not a property of the architecture. The README table now carries this
+caveat and the 2026-08-25 entry's `(14.16)` is annotated. The other five models' numbers
+are reproducible and can be quoted as-is. Note the direction of the change is mixed —
+MAE and spike recall improved, RMSE and capture ratio got worse — so this is not a case of
+one run simply being "better".
+
+**Untested:** how wide the spread actually is (would need several seeded runs to know), and
+whether enabling op determinism shifts `tf_tcn`'s typical performance rather than just
+pinning it.
 
 ## 2026-09-09 — temp_c (Open-Meteo weather) as an exog channel: modest, real win
 
@@ -268,7 +320,10 @@ calm-day MAE is **$16.58 — worse than its $12.59 overall average.** It isn't o
 failing to react to spikes; on the easiest days in the dataset it actively chases
 noise that isn't there (visible in the plot: temporal CNN swings to $82 on an actual
 range of $16-29). TCN's calm-day MAE (11.83) is better than its overall (14.16), so
-this specific pattern is LSTM-specific, not shared by both neural models.
+this specific pattern is LSTM-specific, not shared by both neural models. [2026-09-15:
+that 14.16 no longer reproduces — `tf_tcn` is not deterministic under re-run and now
+scores 13.97; see the 2026-09-15 entry. The comparison's direction still holds, since
+11.83 is below either figure, but the exact number is a single draw.]
 - Session covered `torch_lstm` and `tf_tcn` fully (gates, shapes, dilation and its
   receptive-field gap, training loops, Adam, clipping, early stopping) and ran a real
   ablation: retrained fold 28's LSTM with gradient clipping disabled and compared both

@@ -60,11 +60,16 @@ this table is the headline snapshot (`results/model_comparison.csv`).
 | ridge | 13.15 | 41.17 | 0.358 | 0.839 | −13.9% | 4s |
 | gradient boosting | 12.79 | 43.00 | 0.469 | 0.732 | −10.7% | 583s |
 | PyTorch LSTM | 12.59 | **39.45** | 0.246 | 0.718 | −9.0% | 2027s |
-| TF temporal CNN | 14.16 | 41.31 | 0.094 | 0.398 | −22.6% | 5987s |
+| TF temporal CNN | 13.97 | 41.85 | 0.126 | 0.345 | −21.0% | 3081s |
 
 *Skill vs naive = MAE improvement over the better seasonal-naive baseline. Capture
 ratio = battery dispatch revenue realised from the forecast, as a fraction of a
 perfect-foresight oracle.*
+
+*Reproducibility caveat: re-running this backtest reproduces five of these six rows
+bit-for-bit. The TF temporal CNN does not — `tf.random.set_seed` is not sufficient for
+determinism on CPU, so its row is one draw rather than a fixed property of the
+architecture (2026-09-15 logbook entry).*
 
 ### What actually happened
 
