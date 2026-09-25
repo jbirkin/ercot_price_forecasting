@@ -48,6 +48,31 @@ ALL_MODELS = [
 ]
 
 
+def _git_commit() -> str | None:
+    """The commit this run's code came from, so a saved run can be traced back.
+
+    Returns None when git is unavailable (a deployed container, a downloaded copy)
+    rather than failing a multi-hour run over provenance metadata. A dirty tree is
+    marked `<sha>-dirty`: recording a bare hash while uncommitted edits were in play
+    would assert a reproducibility that does not hold, which is worse than recording
+    nothing at all.
+    """
+    import subprocess
+
+    try:
+        sha = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"],
+            capture_output=True, text=True, timeout=5, check=True,
+        ).stdout.strip()
+        return f"{sha}-dirty" if dirty else sha
+    except (subprocess.SubprocessError, FileNotFoundError, OSError):
+        return None
+
+
 def acquire_lock(outdir: Path) -> None:
     """Refuse to start if another run is already writing to `outdir`.
 
@@ -267,6 +292,7 @@ def main() -> None:
         res.to_parquet(outdir / f"predictions_{name}.parquet")
     meta = {
         "source": source,
+        "git_commit": _git_commit(),
         "train_days": args.train_days,
         "horizon": args.horizon,
         "step": args.step,
