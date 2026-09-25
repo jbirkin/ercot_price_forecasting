@@ -24,6 +24,7 @@ import plotly.graph_objects as go
 from dash import Dash, dcc, html
 
 from scripts.analyze_misses import error_by_hour, timing_of_spike_misses
+from src.metrics import dispatch_backtest
 
 RESULTS = Path("results")
 
@@ -293,8 +294,10 @@ def miss_diagnosis_card() -> html.Div:
                 style={"fontSize": "16px", "fontWeight": "600", "marginBottom": "2px"},
             ),
             html.Div(
-                f"{DIAGNOSIS_MODEL} — averages hide everything that matters in this "
-                "market, so this asks which hours the error actually sits in",
+                f"{DIAGNOSIS_MODEL} · {preds.index.normalize().nunique()} days, "
+                f"{preds.index.min():%Y-%m-%d} to {preds.index.max():%Y-%m-%d} — "
+                "every day pooled by hour, so a tall bar is a hour this model fails in "
+                "systematically, not one bad evening",
                 style={"fontSize": "13px", "color": MUTED, "marginBottom": "16px"},
             ),
             dcc.Graph(
@@ -333,6 +336,150 @@ def miss_diagnosis_card() -> html.Div:
         # minWidth 0 lets this shrink below its content's natural width; a flex item
         # otherwise refuses to go narrower than its widest child and overflows the row.
         style={**CARD, "flex": "1", "minWidth": "0"},
+    )
+
+
+def dispatch_by_fold(preds: pd.DataFrame) -> pd.DataFrame:
+    """Per-day battery revenue: what the forecast actually earned, and what a
+    perfect-foresight oracle would have earned on the same prices.
+
+    Reuses src.metrics.dispatch_backtest per fold rather than reimplementing the
+    greedy charge/discharge, so there is one definition of "how the battery trades".
+    """
+    rows = []
+    for fold, g in preds.groupby("fold"):
+        d = dispatch_backtest(g["actual"].to_numpy(), g["prediction"].to_numpy())
+        rows.append(
+            {
+                "fold": fold,
+                "date": g.index[0],
+                "realized": d["realized"],
+                "oracle": d["oracle"],
+            }
+        )
+    out = pd.DataFrame(rows).set_index("date").sort_index()
+    out["cum_realized"] = out["realized"].cumsum()
+    out["cum_oracle"] = out["oracle"].cumsum()
+    return out
+
+
+def dispatch_headline(per_fold: pd.DataFrame) -> list[tuple[str, str]]:
+    """Summary stats for the strip beneath the dispatch chart, rendered left to
+    right in the order returned.
+
+    The capture ratio is deliberately the ratio of the summed columns, not the mean
+    of the per-fold ratios: those give 0.718 and 0.649 respectively, and only the
+    first agrees with the leaderboard on the same page.
+    """
+    realized = ("Realized", f"${per_fold['cum_realized'].iloc[-1]/1000:.1f}k")
+    oracle = ("Oracle", f"${per_fold['cum_oracle'].iloc[-1]/1000:.1f}k")
+    capture_ratio = (
+        "Capture ratio",
+        f"{per_fold['cum_realized'].iloc[-1]/per_fold['cum_oracle'].iloc[-1]:.3f}",
+    )
+    shortfall = (
+        "Shortfall",
+        f"${(per_fold['cum_oracle'].iloc[-1] - per_fold['cum_realized'].iloc[-1])/1000:.1f}k",
+    )
+
+    return [realized, oracle, capture_ratio, shortfall]
+
+
+def cumulative_dispatch_figure(per_fold: pd.DataFrame) -> go.Figure:
+    """Cumulative revenue, realized against the oracle ceiling.
+
+    Emphasis rather than two equal series: realized is the subject, the oracle is
+    context for how much was available to capture.
+    """
+    fig = go.Figure()
+    fig.add_scatter(
+        x=per_fold.index,
+        y=per_fold["cum_oracle"],
+        name="Oracle (perfect foresight)",
+        mode="lines",
+        line=dict(color=DE_EMPHASIS, width=2, dash="dash"),
+        hovertemplate="%{x|%b %d %Y}<br>oracle: $%{y:,.0f}<extra></extra>",
+    )
+    fig.add_scatter(
+        x=per_fold.index,
+        y=per_fold["cum_realized"],
+        name="Realized (from forecast)",
+        mode="lines",
+        line=dict(color=SERIES_1, width=2),
+        hovertemplate="%{x|%b %d %Y}<br>realized: $%{y:,.0f}<extra></extra>",
+    )
+    fig.update_layout(
+        height=260,
+        margin=dict(l=8, r=8, t=8, b=8),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="IBM Plex Sans, system-ui, sans-serif", color=MUTED, size=11),
+        hovermode="x unified",
+        legend=dict(
+            orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, font_size=11
+        ),
+    )
+    fig.update_xaxes(showgrid=False, linecolor=BORDER)
+    fig.update_yaxes(
+        title_text="Cumulative revenue ($)",
+        title_font_size=12,
+        tickprefix="$",
+        tickformat=",.0f",
+        gridcolor=GRID,
+        zeroline=False,
+    )
+    return fig
+
+
+def battery_dispatch_card() -> html.Div:
+    per_fold = dispatch_by_fold(load_predictions(DIAGNOSIS_MODEL))
+
+    stats = html.Div(
+        [
+            html.Div(
+                [
+                    html.Div(label, style={"fontSize": "12px", "color": MUTED}),
+                    html.Div(
+                        value,
+                        style={
+                            "fontFamily": MONO,
+                            "fontSize": "20px",
+                            "fontWeight": "500",
+                            "color": TEXT,
+                        },
+                    ),
+                ]
+            )
+            for label, value in dispatch_headline(per_fold)
+        ],
+        style={
+            "display": "flex",
+            "gap": "40px",
+            "marginTop": "16px",
+            "paddingTop": "16px",
+            "borderTop": f"1px solid {BORDER}",
+        },
+    )
+
+    return html.Div(
+        [
+            html.Div(
+                "Battery Dispatch: Realized vs. Oracle",
+                style={"fontSize": "16px", "fontWeight": "600", "marginBottom": "2px"},
+            ),
+            html.Div(
+                f"{DIAGNOSIS_MODEL} · greedy 1-cycle battery, 4 charge and 4 "
+                "discharge hours a day at 90% round-trip efficiency — what the "
+                "forecast earned against what perfect foresight would have",
+                style={"fontSize": "13px", "color": MUTED, "marginBottom": "16px"},
+            ),
+            dcc.Graph(
+                figure=cumulative_dispatch_figure(per_fold),
+                config={"displayModeBar": False},
+            ),
+            stats,
+        ],
+        style=CARD,
     )
 
 
@@ -382,6 +529,7 @@ def backtest_tab() -> html.Div:
                 [leaderboard, miss_diagnosis_card()],
                 style={"display": "flex", "gap": "24px", "alignItems": "stretch"},
             ),
+            battery_dispatch_card(),
         ],
         style={
             "display": "flex",
