@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
-from dash import Dash, dcc, html
+from dash import Dash, Input, Output, dcc, html
 
 from scripts.analyze_misses import error_by_hour, timing_of_spike_misses
 from src.metrics import dispatch_backtest
@@ -483,7 +483,155 @@ def battery_dispatch_card() -> html.Div:
     )
 
 
-def backtest_tab() -> html.Div:
+# The three exog variants of torch_lstm, all at identical settings (train_days=90,
+# 640 folds, same dates), so differences between them are attributable to the inputs
+# rather than the protocol. The 180-day run is deliberately excluded -- its test
+# window starts three months later, the confound logged on 2026-09-01.
+EXOG_VARIANTS = {
+    "price only": RESULTS / "predictions_torch_lstm.parquet",
+    "+ load": RESULTS / "experiments/load_90d/predictions_torch_lstm.parquet",
+    "+ load & temp": RESULTS
+    / "experiments/load_temp_90d/predictions_torch_lstm.parquet",
+}
+# Slots 1-3 of the validated categorical palette. The legend is not optional: the
+# aqua sits at 2.74:1 against the page surface, and a contrast that low obligates
+# visible labels rather than relying on colour alone.
+EXOG_COLOURS = {"price only": SERIES_1, "+ load": SERIES_2, "+ load & temp": "#1baf7a"}
+ACTUAL_COLOUR = "#16181d"
+
+
+def load_exog_variants() -> dict[str, pd.DataFrame]:
+    """Load each exog variant once, at app build time.
+
+    Three 15,360-row frames is about a megabyte, so holding them in memory costs
+    nothing and spares every date change three parquet reads.
+    """
+    return {label: pd.read_parquet(path) for label, path in EXOG_VARIANTS.items()}
+
+
+def default_date(variants: dict[str, pd.DataFrame]):
+    """Select default date to be shown in the exog comparison panel as the date
+    where including the exog series helps the most."""
+    price_only, price_with_exogs = variants["price only"], variants["+ load & temp"]
+    # Calculate absolute error for both series
+    err_price_only = (price_only["actual"] - price_only["prediction"]).abs()
+    err_price_with_exogs = (
+        price_with_exogs["actual"] - price_with_exogs["prediction"]
+    ).abs()
+    # Calculate daily MAE for both series
+    daily_price_only = err_price_only.groupby(err_price_only.index.date).mean()
+    daily_price_with_exogs = err_price_with_exogs.groupby(
+        err_price_with_exogs.index.date
+    ).mean()
+    # Find date with biggest improvement in MAE
+    default_date = (daily_price_with_exogs - daily_price_only).idxmin()
+
+    return default_date
+
+
+def exog_comparison_figure(variants: dict[str, pd.DataFrame], date) -> go.Figure:
+    """One day's 24 hours: what happened, and what each variant predicted."""
+    target = pd.Timestamp(date).date()
+    fig = go.Figure()
+
+    first = next(iter(variants.values()))
+    day = first[first.index.date == target]
+    fig.add_scatter(
+        x=day.index,
+        y=day["actual"],
+        name="actual",
+        mode="lines",
+        line=dict(color=ACTUAL_COLOUR, width=2.5),
+        hovertemplate="%{x|%H:%M}<br>actual: $%{y:,.2f}<extra></extra>",
+    )
+    for label, df in variants.items():
+        d = df[df.index.date == target]
+        fig.add_scatter(
+            x=d.index,
+            y=d["prediction"],
+            name=label,
+            mode="lines",
+            line=dict(color=EXOG_COLOURS[label], width=2),
+            hovertemplate=f"%{{x|%H:%M}}<br>{label}: $%{{y:,.2f}}<extra></extra>",
+        )
+
+    fig.update_layout(
+        height=300,
+        margin=dict(l=8, r=8, t=8, b=8),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family="IBM Plex Sans, system-ui, sans-serif", color=MUTED, size=11),
+        hovermode="x unified",
+        legend=dict(
+            orientation="h", yanchor="bottom", y=1.0, xanchor="left", x=0, font_size=11
+        ),
+    )
+    fig.update_xaxes(
+        title_text="Hour of day (Central)",
+        title_font_size=12,
+        tickformat="%H:%M",
+        showgrid=False,
+        linecolor=BORDER,
+    )
+    fig.update_yaxes(
+        title_text="Price ($/MWh)",
+        title_font_size=12,
+        tickprefix="$",
+        gridcolor=GRID,
+        zeroline=False,
+    )
+    return fig
+
+
+def exog_comparison_card(variants: dict[str, pd.DataFrame]) -> html.Div:
+    days = next(iter(variants.values())).index.normalize().unique()
+    return html.Div(
+        [
+            html.Div(
+                "Does Feeding It More Inputs Help?",
+                style={"fontSize": "16px", "fontWeight": "600", "marginBottom": "2px"},
+            ),
+            html.Div(
+                [
+                    "The same model and settings, trained on price alone, on price "
+                    "plus system load, and on both plus Houston temperature — "
+                    "forecasting one chosen day against what actually happened. ",
+                    html.Span(
+                        "Opens on the day the extra inputs helped most, out of 640: a "
+                        "best case, not a typical one. Over the whole backtest they "
+                        "buy about 3.7% on MAE.",
+                        style={"color": "#8a6d3b"},
+                    ),
+                ],
+                style={"fontSize": "13px", "color": MUTED, "marginBottom": "16px"},
+            ),
+            html.Div(
+                [
+                    html.Span(
+                        "Day",
+                        style={
+                            "fontSize": "13px",
+                            "color": MUTED,
+                            "marginRight": "8px",
+                        },
+                    ),
+                    dcc.DatePickerSingle(
+                        id="exog-date",
+                        min_date_allowed=days.min().date(),
+                        max_date_allowed=days.max().date(),
+                        date=default_date(variants),
+                        display_format="YYYY-MM-DD",
+                    ),
+                ],
+                style={"marginBottom": "8px"},
+            ),
+            dcc.Graph(id="exog-chart", config={"displayModeBar": False}),
+        ],
+        style=CARD,
+    )
+
+
+def backtest_tab(variants: dict[str, pd.DataFrame]) -> html.Div:
     df = load_leaderboard()
     meta = load_run_meta()
 
@@ -530,6 +678,7 @@ def backtest_tab() -> html.Div:
                 style={"display": "flex", "gap": "24px", "alignItems": "stretch"},
             ),
             battery_dispatch_card(),
+            exog_comparison_card(variants),
         ],
         style={
             "display": "flex",
@@ -549,6 +698,15 @@ def live_tab() -> html.Div:
 
 def build_app() -> Dash:
     app = Dash(__name__, title="ERCOT Forecast")
+    # Loaded once here, closed over by the callback below. The alternative -- reading
+    # the parquets inside the callback -- would re-read ~1MB three times on every
+    # date change, for data that never changes while the process is alive.
+    variants = load_exog_variants()
+
+    @app.callback(Output("exog-chart", "figure"), Input("exog-date", "date"))
+    def _redraw_exog(date):  # noqa: ANN001  (Dash passes the picker's ISO string)
+        return exog_comparison_figure(variants, date)
+
     app.layout = html.Div(
         [
             html.Link(
@@ -576,7 +734,7 @@ def build_app() -> Dash:
                     dcc.Tab(
                         label="Backtest & Diagnosis",
                         value="backtest",
-                        children=backtest_tab(),
+                        children=backtest_tab(variants),
                     ),
                 ],
             ),
