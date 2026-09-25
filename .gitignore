@@ -2,9 +2,16 @@
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
-data/
+# data/* rather than data/ so git descends and the negation below can apply:
+# a file cannot be re-included once a parent directory is excluded outright.
+data/*
 outputs/
 .DS_Store
 *.parquet
+# Placed after *.parquet deliberately: gitignore is last-match-wins, so an
+# exception listed before the broad rule would be silently overridden.
+# This is the exact input behind the published backtest, kept so the committed
+# code and predictions can be regenerated; the rolling cache stays ignored.
+!data/ercot_2024_2025.parquet
 *.csv
 !sample_*.csv
