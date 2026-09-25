@@ -1,0 +1,18 @@
+{
+  "source": "real ERCOT (data/ercot.parquet)",
+  "train_days": 90,
+  "horizon": 24,
+  "step": 24,
+  "lookback": 168,
+  "refit_every": 14,
+  "epochs": 60,
+  "n_folds": 640,
+  "models": [
+    "seasonal_naive_24h",
+    "seasonal_naive_168h",
+    "ridge",
+    "gbm",
+    "torch_lstm",
+    "tf_tcn"
+  ]
+}
