@@ -13,5 +13,6 @@ outputs/
 # This is the exact input behind the published backtest, kept so the committed
 # code and predictions can be regenerated; the rolling cache stays ignored.
 !data/ercot_2024_2025.parquet
+!data/ercot_2024_2025_fc.parquet
 *.csv
 !sample_*.csv
