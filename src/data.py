@@ -223,26 +223,24 @@ def load_weather(start: str, end: str, location: str = "houston") -> pd.DataFram
     return s.rename("temp_c").to_frame()
 
 
-# TODO(human): implement fill_missing_forecast.
-#
-# `forecast` is the day-ahead vintage series (what was predicted for each hour, from
-# the model run ~24h earlier); `actual` is the observed temperature for the same
-# hours. The vintage archive begins around 2024-01-19, so the first ~444 hours of a
-# 2024-2025 pull come back NaN, and those NaNs would produce a NaN training loss.
-#
-# The decision that matters is WHICH NaNs to fill. The leading block is a known,
-# explained gap: the archive simply does not go back that far, it sits entirely
-# inside the earliest training windows, and no forecast horizon touches it. Filling
-# it with observed values imports a little optimism into 3% of folds' training data,
-# which we have accepted deliberately.
-#
-# A NaN appearing in the MIDDLE of the series is a different animal -- a dropped API
-# response, a bad request, a provider outage. Filling that one the same way would
-# silently substitute perfect foresight into the middle of the record with nothing to
-# show for it, which is the failure mode this whole project keeps getting bitten by.
-# Consider whether this function should treat the two cases identically, and what it
-# should do about the second if not.
 def fill_missing_forecast(forecast: pd.Series, actual: pd.Series) -> pd.Series:
+    """Fill gaps in the forecast vintage from observed values, warning on unexpected ones.
+
+    `forecast` is the day-ahead vintage (what was predicted for each hour, from the
+    model run ~24h earlier); `actual` is the observed temperature for the same hours.
+    NaNs cannot simply be left: they would produce a NaN training loss.
+
+    The leading block is a known gap -- Open-Meteo's previous-runs archive begins
+    around 2024-01-19, so a 2024-2025 pull starts with ~444 missing hours. Those sit
+    entirely inside the earliest training windows and touch no forecast horizon, so
+    they are filled silently; the cost is a little optimism in roughly 3% of folds'
+    training data, accepted deliberately.
+
+    A NaN anywhere after that is a different thing -- a dropped response, a bad
+    request, a provider outage -- and is filled but warned about. Substituting
+    observed temperature means substituting information that would not have existed
+    at a real forecast origin, so it should never happen without leaving a trace.
+    """
     forecast = forecast.copy()
     # If the beginning of the series has NaNs, fill with the actual data
     if forecast.isna().iloc[0]:
