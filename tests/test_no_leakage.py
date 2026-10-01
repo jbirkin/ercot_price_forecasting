@@ -7,6 +7,7 @@ mechanically rather than trusting the code review.
 
 Run: python -m pytest tests/ -q
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -60,8 +61,61 @@ def test_walk_forward_never_shows_future_to_the_model(df):
         assert first_pred_ts.iloc[fold_i] > train_end
 
 
+# TODO(human): write test_known_future_is_whitelisted_only.
+#
+# walk_forward now has a `known_future_cols` argument. When it is non-empty, the
+# harness slices those columns out of the horizon rows and passes them to
+# `.predict(horizon, known_future=...)`. That is the single point where the
+# no-future-data rule is deliberately relaxed, so it is the single point that most
+# needs a test holding it to its promise.
+#
+# Use a Spy forecaster as the test above does, capturing the `known_future` frame it
+# receives. The `df` fixture has columns price, load, temp_c, renewables.
+#
+# What to assert is the design decision. The obvious check -- that the frame has the
+# columns you asked for -- is the weakest one available, because it passes just as
+# happily when the harness hands over extra columns alongside them. The guarantee
+# worth pinning is the negative: that nothing beyond the whitelist crosses the
+# boundary, that `price` in particular never does, and that an empty
+# known_future_cols means `.predict` is called with no known_future at all. Consider
+# also whether the rows handed over are the right ones -- a frame with the correct
+# column names but the wrong 24 hours would pass a column check silently.
+
+
+def test_known_future_is_whitelisted_only(df):
+    future_list, seen, future_starts = [], [], []
+
+    class Spy:
+        def fit(self, history):
+            self.last_ts = history.index[-1]
+            seen.append(self.last_ts)
+            return self
+
+        def predict(self, horizon, known_future=None):
+            future_list.append(known_future)
+            future_starts.append(known_future.index[0])
+            return np.zeros(horizon)
+
+    walk_forward(
+        df,
+        lambda: Spy(),
+        train_days=30,
+        horizon=24,
+        step=24,
+        known_future_cols=("temp_c",),
+    )
+
+    assert future_list
+    for known_future in future_list:
+        assert set(known_future.columns) == {"temp_c"}
+    for train_end, future_start in zip(seen, future_starts):
+        assert train_end < future_start
+
+
 def test_walk_forward_folds_are_contiguous_and_non_overlapping(df):
-    result = walk_forward(df, lambda: SeasonalNaive(24), train_days=30, horizon=24, step=24)
+    result = walk_forward(
+        df, lambda: SeasonalNaive(24), train_days=30, horizon=24, step=24
+    )
     per_fold = result.groupby("fold").apply(
         lambda g: (g.index.min(), g.index.max()), include_groups=False
     )
@@ -75,7 +129,9 @@ def test_walk_forward_folds_are_contiguous_and_non_overlapping(df):
 
 
 def test_lag_features_only_look_backwards():
-    s = pd.Series(np.arange(500.0), index=pd.date_range("2024-01-01", periods=500, freq="h"))
+    s = pd.Series(
+        np.arange(500.0), index=pd.date_range("2024-01-01", periods=500, freq="h")
+    )
     lf = lag_features(s, lags=(24,))
     # lag_24 at position t must equal the value at t-24, never t or later.
     assert lf["lag_24"].iloc[100] == s.iloc[76]
