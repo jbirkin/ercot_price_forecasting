@@ -71,6 +71,56 @@ def build_channels(
     return np.hstack([price, *extra, cal.to_numpy(dtype=np.float64)])
 
 
+def build_future_channels(
+    df: pd.DataFrame, future_exog: tuple[str, ...] = ()
+) -> np.ndarray:
+    """Stack the per-hour channels that are KNOWN AHEAD OF TIME, (n_hours, n_channels).
+
+    This is the counterpart to build_channels, and the distinction is about when a
+    value becomes knowable rather than what it measures. Calendar encodings are
+    deterministic functions of the timestamp, so tomorrow's are available today. A
+    published forecast (`temp_c_fc`, the day-ahead weather vintage) is likewise in
+    hand at a day-ahead origin, even though tomorrow's *observed* temperature is not.
+
+    Anything whose future value is only knowable after the fact -- price itself,
+    actual load, observed temperature -- must NOT appear here. Putting one in would
+    be leakage of the most damaging kind: the backtest would improve and production
+    would not, because the column simply would not exist at a real origin.
+
+    Calendar comes first, then any `future_exog` names in order, matching the
+    price-then-exog ordering build_channels uses.
+    """
+    cal = calendar_features(df.index).to_numpy(dtype=np.float64)
+    extra = [df[c].to_numpy(dtype=np.float64).reshape(-1, 1) for c in future_exog]
+    return np.hstack([cal, *extra]) if extra else cal
+
+
+def make_future_windows(
+    future_channels: np.ndarray, lookback: int, horizon: int, stride: int = 1
+) -> np.ndarray:
+    """Known-ahead channels for each window's HORIZON, (n_windows, horizon, n_chan).
+
+    The counterpart to make_supervised: where that produces the inputs a window reads
+    and the prices it must predict, this produces what was already knowable about the
+    hours being predicted -- calendar, and any published forecast.
+
+    Row alignment with `y` is the whole substance of this function, and it fails
+    silently when wrong. Slicing from `s` instead of `s + lookback` yields the
+    lookback period's values, which the model can already infer from its own inputs;
+    being one window out pairs each note with a neighbouring window's hours. Both
+    produce correctly shaped arrays that train to a quietly worse result, so matching
+    shapes are not evidence of correct alignment.
+
+    It walks the series with the same `starts` as make_supervised deliberately: the
+    two must emit the same number of windows in the same order, or every window would
+    carry the wrong hours' information.
+    """
+    n = future_channels.shape[0]
+    starts = np.arange(0, n - lookback - horizon + 1, stride)
+    blocks = [future_channels[s + lookback : s + lookback + horizon] for s in starts]
+    return np.stack(blocks)
+
+
 def make_supervised(
     channels: np.ndarray,
     lookback: int,
