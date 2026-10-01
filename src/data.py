@@ -24,6 +24,7 @@ Real-data notes (verified against gridstatus 0.36.0, ERCOT):
 
 from __future__ import annotations
 
+import warnings
 import numpy as np
 import pandas as pd
 
@@ -150,15 +151,17 @@ def load_ercot_load(start: str, end: str) -> pd.DataFrame:
     return df[["load"]]
 
 
-def load_weather(start: str, end: str, location: str = "houston") -> pd.DataFrame:
-    """Fetch hourly temperature for `location` over [start, end) from Open-Meteo's
-    free historical archive (ERA5 reanalysis; no API key, full multi-year backfill).
+def _open_meteo_hourly(
+    host: str, variable: str, start: str, end: str, location: str = "houston"
+) -> pd.Series:
+    """Fetch one hourly variable from an Open-Meteo endpoint, indexed in US/Central.
 
-    Returns a DataFrame indexed by tz-aware hourly timestamp with a single
-    ``temp_c`` column.
+    Shared by load_weather and load_weather_forecast, which differ only in which host
+    and variable they ask for. The timezone handling below fixed three separate silent
+    bugs and is the reason this is one function rather than two copies.
 
-    Open-Meteo's free tier is occasionally flaky (observed: 502s and read timeouts
-    on ~1 in 3 calls during development), so this retries a few times before giving up.
+    Open-Meteo's free tier is occasionally flaky (observed: 502s and read timeouts on
+    ~1 in 3 calls during development), so this retries a few times before giving up.
     """
     import time
 
@@ -173,17 +176,13 @@ def load_weather(start: str, end: str, location: str = "houston") -> pd.DataFram
         "longitude": lon,
         "start_date": start_ts.strftime("%Y-%m-%d"),
         "end_date": end_ts.strftime("%Y-%m-%d"),
-        "hourly": "temperature_2m",
+        "hourly": variable,
         "timezone": "UTC",
     }
     last_exc: Exception | None = None
     for attempt in range(3):
         try:
-            resp = requests.get(
-                "https://archive-api.open-meteo.com/v1/archive",
-                params=params,
-                timeout=30,
-            )
+            resp = requests.get(host, params=params, timeout=60)
             resp.raise_for_status()
             break
         except requests.exceptions.RequestException as exc:
@@ -195,22 +194,104 @@ def load_weather(start: str, end: str, location: str = "houston") -> pd.DataFram
 
     # Requested in UTC rather than local time: UTC has no DST transitions, so there is
     # no ambiguous/nonexistent local hour to resolve (unlike America/Chicago, where an
-    # earlier version of this function collided the nonexistent spring-forward hour
-    # with its neighbour and silently dropped the ambiguous fall-back hour).
+    # earlier version collided the nonexistent spring-forward hour with its neighbour
+    # and silently dropped the ambiguous fall-back hour).
     idx = pd.to_datetime(hourly["time"]).tz_localize("UTC")
-    df = pd.DataFrame({"temp_c": hourly["temperature_2m"]}, index=idx)
-    # Parsed in UTC to sidestep DST ambiguity (see above), but converted back to
-    # Central time before returning: joining a UTC-indexed frame onto the
-    # Central-time price/load frame would otherwise silently relabel the whole
-    # combined index as UTC, breaking any hour-of-day logic downstream
-    # (e.g. scripts/analyze_misses.py's error-by-hour breakdown) that assumes
-    # ERCOT's own local settlement time. Must be the exact same tz name
-    # ("US/Central", not the equivalent "America/Chicago") that
-    # load_ercot_prices/load_ercot_load use — pandas treats those as distinct tz
-    # objects, and .join() silently falls back to UTC when they don't match.
-    df = df.tz_convert("US/Central")
-    bound_tz = df.index.tz
-    return df.loc[start_ts.tz_localize(bound_tz) : end_ts.tz_localize(bound_tz)]
+    s = pd.Series(hourly[variable], index=idx, name=variable)
+    # Converted back to Central before returning: joining a UTC-indexed frame onto the
+    # Central-time price/load frame would silently relabel the whole combined index as
+    # UTC, breaking hour-of-day logic downstream. Must be the exact same tz name
+    # ("US/Central", not the equivalent "America/Chicago") the ERCOT loaders use --
+    # pandas treats those as distinct objects and .join() then falls back to UTC.
+    s = s.tz_convert("US/Central")
+    bound_tz = s.index.tz
+    return s.loc[start_ts.tz_localize(bound_tz) : end_ts.tz_localize(bound_tz)]
+
+
+def load_weather(start: str, end: str, location: str = "houston") -> pd.DataFrame:
+    """Observed hourly temperature (ERA5 reanalysis) as a ``temp_c`` column.
+
+    This is what the weather actually did, known only after the fact.
+    """
+    s = _open_meteo_hourly(
+        "https://archive-api.open-meteo.com/v1/archive",
+        "temperature_2m",
+        start,
+        end,
+        location,
+    )
+    return s.rename("temp_c").to_frame()
+
+
+# TODO(human): implement fill_missing_forecast.
+#
+# `forecast` is the day-ahead vintage series (what was predicted for each hour, from
+# the model run ~24h earlier); `actual` is the observed temperature for the same
+# hours. The vintage archive begins around 2024-01-19, so the first ~444 hours of a
+# 2024-2025 pull come back NaN, and those NaNs would produce a NaN training loss.
+#
+# The decision that matters is WHICH NaNs to fill. The leading block is a known,
+# explained gap: the archive simply does not go back that far, it sits entirely
+# inside the earliest training windows, and no forecast horizon touches it. Filling
+# it with observed values imports a little optimism into 3% of folds' training data,
+# which we have accepted deliberately.
+#
+# A NaN appearing in the MIDDLE of the series is a different animal -- a dropped API
+# response, a bad request, a provider outage. Filling that one the same way would
+# silently substitute perfect foresight into the middle of the record with nothing to
+# show for it, which is the failure mode this whole project keeps getting bitten by.
+# Consider whether this function should treat the two cases identically, and what it
+# should do about the second if not.
+def fill_missing_forecast(forecast: pd.Series, actual: pd.Series) -> pd.Series:
+    forecast = forecast.copy()
+    # If the beginning of the series has NaNs, fill with the actual data
+    if forecast.isna().iloc[0]:
+        starting_nans = range(0, forecast.index.get_loc(forecast.first_valid_index()))
+        forecast.iloc[starting_nans] = actual.iloc[starting_nans]
+    # Check for NaNs in the middle and warn if necessary
+    middle_nans = forecast[forecast.first_valid_index() :].isna()
+    if middle_nans.sum() > 0:
+        message = (
+            f"{middle_nans.sum()} NaNs found in the middle of forecast, starting "
+            f"at {middle_nans.idxmax()}."
+        )
+        warnings.warn(message=message, stacklevel=2)
+        forecast[middle_nans] = actual[middle_nans]
+
+    return forecast
+
+
+def load_weather_forecast(
+    start: str, end: str, location: str = "houston"
+) -> pd.DataFrame:
+    """The day-ahead forecast vintage as a ``temp_c_fc`` column.
+
+    This is what the weather was *predicted* to do, from the model run roughly 24
+    hours earlier -- so it was genuinely available at a day-ahead forecast origin,
+    unlike ``temp_c``, which is only known afterwards. That distinction is the whole
+    point: a model trained on observed temperature learns from information it will
+    never have in production.
+
+    Makes two calls to Open-Meteo, the second only to fill the leading gap where the
+    vintage archive does not reach back far enough (see fill_missing_forecast).
+    """
+    fc = _open_meteo_hourly(
+        "https://previous-runs-api.open-meteo.com/v1/forecast",
+        "temperature_2m_previous_day1",
+        start,
+        end,
+        location,
+    )
+    if fc.isna().any():
+        observed = _open_meteo_hourly(
+            "https://archive-api.open-meteo.com/v1/archive",
+            "temperature_2m",
+            start,
+            end,
+            location,
+        )
+        fc = fill_missing_forecast(fc, observed)
+    return fc.rename("temp_c_fc").to_frame()
 
 
 def load_ercot_dataset(
@@ -219,6 +300,7 @@ def load_ercot_dataset(
     location: str = "HB_HOUSTON",
     with_load: bool = True,
     with_weather: bool = False,
+    with_weather_forecast: bool = False,
 ) -> pd.DataFrame:
     """Assemble the modelling frame: day-ahead hub price + optional load + weather.
 
@@ -231,4 +313,6 @@ def load_ercot_dataset(
         df = df.join(load_ercot_load(start, end), how="left")
     if with_weather:
         df = df.join(load_weather(start, end), how="left")
+    if with_weather_forecast:
+        df = df.join(load_weather_forecast(start, end), how="left")
     return df

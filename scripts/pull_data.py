@@ -23,6 +23,8 @@ def main() -> None:
     ap.add_argument("--location", default="HB_HOUSTON")
     ap.add_argument("--no-load", action="store_true", help="skip exogenous load")
     ap.add_argument("--with-weather", action="store_true", help="add Houston temp_c")
+    ap.add_argument("--with-weather-forecast", action="store_true",
+                    help="add temp_c_fc, the day-ahead forecast vintage")
     ap.add_argument("--out", default="data/ercot.parquet")
     args = ap.parse_args()
 
@@ -32,6 +34,7 @@ def main() -> None:
         location=args.location,
         with_load=not args.no_load,
         with_weather=args.with_weather,
+        with_weather_forecast=args.with_weather_forecast,
     )
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
