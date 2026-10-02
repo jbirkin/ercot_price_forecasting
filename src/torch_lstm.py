@@ -46,8 +46,15 @@ class _LSTMNet:
     rest of the package (and the Phase 1-2 backtests) run without it installed."""
 
     def __new__(
-        cls, n_channels: int, hidden: int, layers: int, horizon: int, dropout: float
+        cls,
+        n_channels: int,
+        hidden: int,
+        layers: int,
+        horizon: int,
+        dropout: float,
+        n_future_channels: int = 0,
     ):
+        import torch
         import torch.nn as nn
 
         class LSTMForecastNet(nn.Module):
@@ -60,16 +67,23 @@ class _LSTMNet:
                     batch_first=True,
                     dropout=dropout if layers > 1 else 0.0,
                 )
+                # The known-ahead block is flattened and concatenated onto the
+                # encoder's final hidden state, so the head sees "what the past week
+                # taught me" beside "what is already known about the next 24 hours".
+                head_in = hidden + horizon * n_future_channels
                 self.head = nn.Sequential(
-                    nn.Linear(hidden, hidden),
+                    nn.Linear(head_in, hidden),
                     nn.ReLU(),
                     nn.Dropout(dropout),
                     nn.Linear(hidden, horizon),
                 )
 
-            def forward(self, x):
+            def forward(self, x, x_future=None):
                 out, _ = self.lstm(x)
-                return self.head(out[:, -1, :])  # last timestep -> full horizon
+                h = out[:, -1, :]  # last timestep summarises the lookback
+                if x_future is not None:
+                    h = torch.cat([h, x_future.flatten(1)], dim=1)
+                return self.head(h)
 
         return LSTMForecastNet()
 
@@ -96,6 +110,7 @@ class TorchLSTMForecaster:
         val_frac: float = 0.15,
         price_col: str = PRICE_COL,
         exog: tuple[str, ...] = (),
+        future_exog: tuple[str, ...] = (),
         spike_alpha: float = 0.0,
         spike_quantile: float = 0.95,
         seed: int = 0,
@@ -112,6 +127,7 @@ class TorchLSTMForecaster:
         self.val_frac = val_frac
         self.price_col = price_col
         self.exog = exog
+        self.future_exog = future_exog
         self.spike_alpha = spike_alpha
         self.spike_quantile = spike_quantile
         self.seed = seed
@@ -135,24 +151,35 @@ class TorchLSTMForecaster:
             val_frac=self.val_frac,
             price_col=self.price_col,
             exog=self.exog,
+            future_exog=self.future_exog,
         )
         self._scaler = prep["scaler"]
         self._scalers = prep["scalers"]
         self._infer_window = torch.from_numpy(prep["infer_window"])
+        self._future_scalers = prep["future_scalers"]
+        self._n_future_calendar = prep["n_future_calendar"]
+        # The horizon is always the hours immediately after history ends, so its
+        # calendar can be rebuilt without the harness supplying anything.
+        self._last_history_ts = history.index[-1]
+        self._freq = history.index[1] - history.index[0]
 
         price_mean, price_std = self._scaler.mean_, self._scaler.std_
         train_prices_raw = prep["y_train"] * price_std + price_mean
         spike_threshold = float(np.quantile(train_prices_raw, self.spike_quantile))
 
         ds = TensorDataset(
-            torch.from_numpy(prep["X_train"]), torch.from_numpy(prep["y_train"])
+            torch.from_numpy(prep["X_train"]),
+            torch.from_numpy(prep["X_future_train"]),
+            torch.from_numpy(prep["y_train"]),
         )
         dl = DataLoader(ds, batch_size=self.batch_size, shuffle=True, drop_last=False)
         X_val = torch.from_numpy(prep["X_val"])
+        X_future_val = torch.from_numpy(prep["X_future_val"])
         y_val = torch.from_numpy(prep["y_val"])
 
         self.net = _LSTMNet(
             n_channels=prep["n_channels"],
+            n_future_channels=prep["n_future_channels"],
             hidden=self.hidden,
             layers=self.layers,
             horizon=horizon,
@@ -169,9 +196,9 @@ class TorchLSTMForecaster:
         for epoch in range(self.epochs):
             self.net.train()
             epoch_loss = 0.0
-            for xb, yb in dl:
+            for xb, fb, yb in dl:
                 opt.zero_grad()
-                pred = self.net(xb)
+                pred = self.net(xb, fb)
                 if self.spike_alpha > 0:
                     loss = weighted_mse_loss(
                         pred,
@@ -192,7 +219,7 @@ class TorchLSTMForecaster:
 
             self.net.eval()
             with torch.no_grad():
-                val_loss = lossf(self.net(X_val), y_val).item()
+                val_loss = lossf(self.net(X_val, X_future_val), y_val).item()
             train_curve.append(epoch_loss)
             val_curve.append(val_loss)
 
@@ -220,12 +247,57 @@ class TorchLSTMForecaster:
         }
         return self
 
-    def predict(self, horizon: int) -> np.ndarray:
+    def predict(self, horizon: int, known_future=None) -> np.ndarray:
+        """Forecast the next `horizon` hours from this origin.
+
+        `known_future` is the whitelisted slice of the horizon rows the harness is
+        willing to share -- calendar is rebuilt from its index, and any `future_exog`
+        columns are scaled with the statistics fitted during training. It is the only
+        route by which this model learns anything about the hours it is predicting,
+        and the harness decides what may travel it.
+        """
         import torch
+
+        from .windowing import build_future_channels
+
+        # Calendar is always part of the block, and is derivable here without help:
+        # the horizon is by definition the hours after history ended. Only published
+        # forecasts have to arrive from the harness.
+        if known_future is not None:
+            future_frame = known_future
+        else:
+            if self.future_exog:
+                raise ValueError(
+                    f"model was fitted with future_exog={self.future_exog} but the "
+                    "harness passed no known_future; set known_future_cols on "
+                    "walk_forward to include those columns"
+                )
+            future_frame = pd.DataFrame(
+                index=pd.date_range(
+                    self._last_history_ts + self._freq,
+                    periods=horizon,
+                    freq=self._freq,
+                )
+            )
+        missing = [c for c in self.future_exog if c not in future_frame.columns]
+        if missing:
+            raise ValueError(
+                f"known_future is missing {missing}; these must be whitelisted in "
+                "walk_forward's known_future_cols"
+            )
+
+        block = build_future_channels(future_frame, future_exog=self.future_exog)
+        # Scale the published-forecast columns with the statistics training used;
+        # calendar columns sit before n_future_calendar and are left alone.
+        for i, scaler in enumerate(self._future_scalers):
+            block[:, self._n_future_calendar + i] = scaler.transform(
+                block[:, self._n_future_calendar + i]
+            )
+        x_future = torch.from_numpy(block[None, ...].astype(np.float32))
 
         self.net.eval()
         with torch.no_grad():
-            scaled = self.net(self._infer_window).numpy().ravel()
+            scaled = self.net(self._infer_window, x_future).numpy().ravel()
         preds = self._scaler.inverse_transform(scaled)
         if preds.shape[0] != horizon:
             raise ValueError(

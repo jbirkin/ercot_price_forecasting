@@ -173,6 +173,7 @@ def prepare_training_arrays(
     val_frac: float = 0.15,
     price_col: str = PRICE_COL,
     exog: tuple[str, ...] = (),
+    future_exog: tuple[str, ...] = (),
 ) -> dict:
     """Full prep for one forecast origin: channels -> windows -> chronological split
     -> scaling fit on the training block only.
@@ -202,6 +203,23 @@ def prepare_training_arrays(
     X, y = make_supervised(scaled, lookback=lookback, horizon=horizon)
     X_tr, y_tr, X_va, y_va = train_val_split(X, y, val_frac=val_frac)
 
+    # Known-ahead block: calendar encodings first, then any future_exog columns. Only
+    # the latter are scaled -- calendar encodings are already bounded sin/cos pairs and
+    # a 0/1 flag, so standardising them would distort a deliberate encoding.
+    future_channels = build_future_channels(history, future_exog=future_exog)
+    n_cal = future_channels.shape[1] - len(future_exog)
+    future_scalers = []
+    scaled_future = future_channels.copy()
+    for col in range(n_cal, future_channels.shape[1]):
+        s_fut = StandardScaler1D().fit(future_channels[:train_hour_cut, col])
+        future_scalers.append(s_fut)
+        scaled_future[:, col] = s_fut.transform(future_channels[:, col])
+
+    F = make_future_windows(scaled_future, lookback=lookback, horizon=horizon)
+    # Split through train_val_split rather than recomputing the cut: reusing the same
+    # function is what guarantees F lines up with X and y window for window.
+    F_tr, _, F_va, _ = train_val_split(F, y, val_frac=val_frac)
+
     # The window used to actually forecast from this origin: the final `lookback`
     # hours of history, scaled with the same statistics.
     infer_window = scaled[-lookback:][None, ...]
@@ -217,4 +235,11 @@ def prepare_training_arrays(
             0
         ],  # price scaler, kept under the old name for callers that invert predictions
         "n_channels": channels.shape[1],
+        # Known-ahead block. Empty future_exog still yields the calendar channels,
+        # which the model can use even with no published forecast available.
+        "X_future_train": F_tr.astype(np.float32),
+        "X_future_val": F_va.astype(np.float32),
+        "future_scalers": future_scalers,
+        "n_future_channels": future_channels.shape[1],
+        "n_future_calendar": n_cal,
     }
