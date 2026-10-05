@@ -61,28 +61,28 @@ def test_walk_forward_never_shows_future_to_the_model(df):
         assert first_pred_ts.iloc[fold_i] > train_end
 
 
-# TODO(human): write test_known_future_is_whitelisted_only.
-#
-# walk_forward now has a `known_future_cols` argument. When it is non-empty, the
-# harness slices those columns out of the horizon rows and passes them to
-# `.predict(horizon, known_future=...)`. That is the single point where the
-# no-future-data rule is deliberately relaxed, so it is the single point that most
-# needs a test holding it to its promise.
-#
-# Use a Spy forecaster as the test above does, capturing the `known_future` frame it
-# receives. The `df` fixture has columns price, load, temp_c, renewables.
-#
-# What to assert is the design decision. The obvious check -- that the frame has the
-# columns you asked for -- is the weakest one available, because it passes just as
-# happily when the harness hands over extra columns alongside them. The guarantee
-# worth pinning is the negative: that nothing beyond the whitelist crosses the
-# boundary, that `price` in particular never does, and that an empty
-# known_future_cols means `.predict` is called with no known_future at all. Consider
-# also whether the rows handed over are the right ones -- a frame with the correct
-# column names but the wrong 24 hours would pass a column check silently.
-
-
 def test_known_future_is_whitelisted_only(df):
+    """The one deliberate hole in the no-future-data rule, held to its promise.
+
+    walk_forward may hand a forecaster named columns of the horizon rows, because
+    some values are genuinely published before the origin. This asserts that the
+    hole is exactly as wide as the whitelist and no wider: only the requested
+    columns cross, and they carry hours strictly after the training window.
+
+    Set equality rather than membership is deliberate -- `"temp_c" in columns`
+    passes just as happily when price is handed over alongside it, which is the
+    failure that would matter. The row check matters for the same reason: a frame
+    with the right column names but the wrong 24 hours would satisfy any
+    column-based assertion silently.
+
+    `assert future_list` guards against the whole thing passing vacuously, since a
+    loop over an empty list asserts nothing.
+
+    The empty-whitelist case is covered implicitly elsewhere in this file: the spy
+    in test_walk_forward_never_shows_future_to_the_model declares predict(self,
+    horizon) with no known_future parameter, so it would raise TypeError if the
+    harness ever passed one when nothing was whitelisted.
+    """
     future_list, seen, future_starts = [], [], []
 
     class Spy:
