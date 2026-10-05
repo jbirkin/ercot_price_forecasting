@@ -177,7 +177,7 @@ scripts/
   run_models.py   # CLI: all six models, one comparison table
   plot_results.py # CLI: figures from a saved run
 tests/
-  test_no_leakage.py  # 13 tests asserting no future data reaches a forecast
+  test_no_leakage.py  # 14 tests asserting only whitelisted data reaches a forecast
   test_losses.py      # 4 tests locking in weighted_mse_loss's spike-weighting behaviour
   test_data.py        # 3 tests locking in load_weather's DST/timezone handling
 ```
@@ -185,21 +185,33 @@ tests/
 ## How leakage is prevented
 
 This is the part that makes the numbers mean anything, so it is tested rather than
-asserted (`tests/test_no_leakage.py`, 13 tests):
+asserted (`tests/test_no_leakage.py`, 14 tests):
 
 - **The harness** refits at every origin on a window that ends strictly before the
   predicted block; folds never overlap.
-- **Features** use lags >= the horizon, so every feature for the next 24h is known at
-  the origin. Exogenous series (load, renewables) are excluded from the DL input
-  channels *by default*, and every channel — price and any requested exog — is built
-  only from the lookback window ending strictly at the origin, never from the horizon
-  being predicted. When an exog series is requested (`--exog load`, currently the only
-  one wired up) it is that series' own *past, already-realized* values, not a
-  clairvoyant peek at the forecast day; a real day-ahead system would substitute
-  ERCOT's published load *forecast* for that same historical window, which this
-  project does not yet have access to (see Open Questions in the logbook). Tested by
-  asserting the DL input channels contain price + calendar only when no exog is
-  requested, and contain exactly the requested columns, in order, when it is.
+- **Past features** use lags >= the horizon, so every feature for the next 24h is
+  known at the origin. Exogenous series (load, renewables) are excluded from the DL
+  input channels *by default*, and every past channel — price and any requested exog —
+  is built only from the lookback window ending strictly at the origin. When an exog
+  series is requested (`--exog load temp_c`) it is that series' own *past,
+  already-realized* values, never a peek at the forecast day. Tested by asserting the
+  DL input channels contain price + calendar only when no exog is requested, and
+  contain exactly the requested columns, in order, when it is.
+- **Known-ahead features are the one deliberate exception**, and it is a whitelist
+  rather than a relaxation. `--future-exog temp_c_fc` lets a model see named columns
+  of the horizon rows, because some values genuinely are published before the origin:
+  calendar encodings are arithmetic on the date, and `temp_c_fc` is the weather
+  forecast as it stood ~24h earlier, from Open-Meteo's previous-runs archive. Tomorrow's
+  *observed* temperature and *actual* load remain excluded, because neither exists at a
+  real bidding deadline. The harness slices the whitelist before handing anything over,
+  so a model cannot reach what it was not given, and `walk_forward` refuses outright to
+  whitelist the target column. Tested by a spy forecaster asserting that only
+  whitelisted columns cross, that they carry hours strictly after the training window,
+  and that the assertions ran rather than looping over an empty list.
+- **ERCOT's published load forecast is still not ingested.** Its historical vintages
+  roll off after about a week, so there is nothing to train on; the weather forecast was
+  viable precisely because Open-Meteo archives its past model runs (see Open Questions
+  in the logbook).
 - **Scaling** statistics are fit on the training block alone. A test injects a 10,000
   $/MWh spike into the validation tail and asserts the scaler's mean and std do not move.
 - **Validation splits** are chronological, never random.
