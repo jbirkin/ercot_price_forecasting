@@ -8,3 +8,8 @@ outputs/
 *.parquet
 *.csv
 !sample_*.csv
+
+# Credentials. Never commit: a private repo can be made public later, and
+# secrets in git history survive that change.
+.env
+.env.*
