@@ -136,6 +136,8 @@ def build_factory(name: str, args) -> tuple:
             "refit every origin",
         )
     exog = tuple(args.exog)
+    future_exog = tuple(args.future_exog)
+    future_note = f", future_exog={future_exog}" if future_exog else ""
     exog_note = f", exog={exog}" if exog else ""
     spike_note = f", spike_alpha={args.spike_alpha}" if args.spike_alpha else ""
     if name == "torch_lstm":
@@ -149,12 +151,13 @@ def build_factory(name: str, args) -> tuple:
                     hidden=args.hidden,
                     verbose=args.verbose,
                     exog=exog,
+                    future_exog=future_exog,
                     spike_alpha=args.spike_alpha,
                 ),
                 refit_every=args.refit_every,
                 horizon=horizon,
             ),
-            f"refit every {args.refit_every} origins{exog_note}{spike_note}",
+            f"refit every {args.refit_every} origins{exog_note}{future_note}{spike_note}",
         )
     if name == "tf_tcn":
         from src.tf_tcn import TFTemporalCNNForecaster
@@ -189,6 +192,8 @@ def main() -> None:
     ap.add_argument("--gbm-iter", type=int, default=300)
     ap.add_argument("--refit-every", type=int, default=14,
                     help="how many origins a neural model is reused for (see src/refit.py)")
+    ap.add_argument("--future-exog", nargs="*", default=[],
+                    help="known-ahead columns fed over the horizon, e.g. --future-exog temp_c_fc")
     ap.add_argument("--exog", nargs="*", default=[],
                     help="extra past-value columns to feed the DL models, e.g. --exog load")
     ap.add_argument("--spike-alpha", type=float, default=0.0,
@@ -243,6 +248,9 @@ def main() -> None:
                 train_days=args.train_days,
                 horizon=args.horizon,
                 step=args.step,
+                # Only the deep models read these; the classical ones ignore the
+                # kwarg entirely because walk_forward omits it when empty.
+                known_future_cols=tuple(args.future_exog),
             )
         except Exception as exc:  # a failing model shouldn't kill the whole comparison
             print(f"  {name:20s} FAILED: {type(exc).__name__}: {exc}")
@@ -299,6 +307,7 @@ def main() -> None:
         "lookback": args.lookback,
         "refit_every": args.refit_every,
         "epochs": args.epochs,
+        "future_exog": list(args.future_exog),
         "n_folds": int(n_folds),
         "models": list(predictions.keys()),
     }

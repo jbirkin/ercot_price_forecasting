@@ -107,8 +107,12 @@ class PeriodicRefit:
         else:  # keras
             model._infer_window = window
 
-    def predict(self, horizon: int):
-        return self._model.predict(horizon)
+    def predict(self, horizon: int, known_future=None):
+        # Forwarded rather than swallowed: a model fitted with a known-ahead block
+        # needs it on every origin, not just the ones where it was refitted.
+        if known_future is None:
+            return self._model.predict(horizon)
+        return self._model.predict(horizon, known_future=known_future)
 
     @property
     def inner(self):
