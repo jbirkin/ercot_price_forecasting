@@ -1,0 +1,66 @@
+# Weekly live forecast: refresh data, refit the live models, publish next-day
+# predictions for the dashboard to read.
+#
+# SKELETON -- the schedule trigger is deliberately commented out until the pieces it
+# calls exist. Only manual runs work for now, which is how it should be tested anyway:
+# waiting a week to discover a typo is a poor feedback loop.
+name: weekly-forecast
+
+on:
+  workflow_dispatch:        # manual trigger, the only one active while this is a skeleton
+  # schedule:
+  #   # 01:00 UTC Monday = 20:00 Sunday Central. GitHub cron is ALWAYS UTC and does not
+  #   # observe DST, so this drifts an hour against local time twice a year.
+  #   - cron: "0 1 * * 1"
+
+permissions:
+  contents: write           # the job commits its results back to the repo
+
+concurrency:
+  group: weekly-forecast    # never let two runs overlap and fight over the same files
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30     # a hung API call should not burn the monthly minute budget
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # pinned: src/ uses PEP 701 f-strings, 3.12+ only
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # CPU-only torch: the default wheel pulls ~800MB of CUDA this never uses.
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install pandas numpy scikit-learn pyarrow gridstatus requests
+          # NOTE: deliberately NOT installing tensorflow -- the live models are
+          # torch_lstm, gbm and ridge. tf_tcn is historical-only.
+
+      - name: Refresh cached data
+        # TODO: src/data.py currently fetches from the DEEP archives, which lag
+        # (price ~6 days, settled load ~25 days). A live job needs the RECENT
+        # endpoints -- get_spp, get_load -- which are current to the minute.
+        run: echo "NOT IMPLEMENTED -- needs recent-endpoint fetchers in src/data.py"
+
+      - name: Produce next-day forecast
+        # TODO: no entry point exists. run_models.py backtests over history where
+        # actuals are known; this needs fit-on-last-90-days then predict-tomorrow,
+        # with nothing to score against.
+        run: echo "NOT IMPLEMENTED -- needs scripts/forecast_next_day.py"
+
+      - name: Commit results
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A results/live || true
+          # --quiet exits non-zero when there is nothing staged, which is the normal
+          # case if an upstream API returned no new data. That must not fail the run.
+          git diff --cached --quiet && echo "nothing new to commit" && exit 0
+          git commit -m "Weekly forecast refresh $(date -u +%F)"
+          git push
