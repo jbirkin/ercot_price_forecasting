@@ -107,6 +107,9 @@ class PeriodicRefit:
         else:  # keras
             model._infer_window = window
 
+        # The horizon calendar is rebuilt from this, so it must move with the window
+        model._last_history_ts = history.index[-1]
+
     def predict(self, horizon: int, known_future=None):
         # Forwarded rather than swallowed: a model fitted with a known-ahead block
         # needs it on every origin, not just the ones where it was refitted.
