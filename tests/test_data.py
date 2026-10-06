@@ -136,3 +136,32 @@ def test_spring_forward_day_yields_23_consecutive_hours():
     idx = _hour_ending_to_interval_start(*_ercot_day("2025-03-09", hours))
     assert len(idx) == 23
     assert (idx.tz_convert("UTC").to_series().diff().dropna() == pd.Timedelta("1h")).all()
+
+
+def test_recent_prices_are_indexed_by_interval_start_in_time_order(monkeypatch):
+    """The API returns rows in no guaranteed order; the fetcher must hand back a
+    sorted, de-duplicated hourly series under the project's price column."""
+    import src.data
+    from src.data import load_ercot_recent_prices
+
+    raw = pd.DataFrame(
+        {
+            "DeliveryDate": ["2025-06-10"] * 3,
+            "HourEnding": ["24:00", "01:00", "02:00"],  # deliberately out of order
+            "SettlementPoint": ["HB_HOUSTON"] * 3,
+            "SettlementPointPrice": [34.51, 38.91, 32.91],
+            "DSTFlag": [False, False, False],
+        }
+    )
+    client = MagicMock()
+    client.hit_ercot_api.return_value = raw
+    monkeypatch.setattr(src.data, "_ercot_public_api", lambda: client)
+
+    df = load_ercot_recent_prices("2025-06-10", "2025-06-10")
+
+    assert list(df.columns) == ["price"]
+    assert df.index.is_monotonic_increasing and df.index.is_unique
+    assert df.index[0] == pd.Timestamp("2025-06-10 00:00", tz="US/Central")
+    assert df["price"].tolist() == [38.91, 32.91, 34.51]
+    # The hub filter must reach the API, or every settlement point comes back.
+    assert client.hit_ercot_api.call_args.kwargs["settlementPoint"] == "HB_HOUSTON"

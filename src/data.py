@@ -174,6 +174,20 @@ def _hour_ending_to_interval_start(
     return pd.DatetimeIndex(local)
 
 
+def _ercot_public_api():
+    """Return a gridstatus client for ERCOT's Public Data API, failing early and by
+    name if a credential is missing (gridstatus's own error is less direct)."""
+    import os
+
+    from gridstatus.ercot_api.ercot_api import ErcotAPI
+
+    needed = ("ERCOT_API_USERNAME", "ERCOT_API_PASSWORD", "ERCOT_PUBLIC_API_SUBSCRIPTION_KEY")
+    missing = [name for name in needed if not os.environ.get(name)]
+    if missing:
+        raise RuntimeError(f"missing environment variables: {missing}")
+    return ErcotAPI()
+
+
 def load_ercot_actual_load(start: str, end: str) -> pd.DataFrame:
     """Fetch ERCOT actual system-wide hourly load for operating days ``start`` through
     ``end`` INCLUSIVE, from the Public Data API (``np6-345-cd``).
@@ -186,20 +200,7 @@ def load_ercot_actual_load(start: str, end: str) -> pd.DataFrame:
     in the environment. Returns a DataFrame indexed by tz-aware hourly interval start
     with a single ``load`` column (MW).
     """
-    import os
-
-    from gridstatus.ercot_api.ercot_api import ErcotAPI
-
-    needed = (
-        "ERCOT_API_USERNAME",
-        "ERCOT_API_PASSWORD",
-        "ERCOT_PUBLIC_API_SUBSCRIPTION_KEY",
-    )
-    missing = [name for name in needed if not os.environ.get(name)]
-    if missing:
-        raise RuntimeError(f"missing environment variables: {missing}")
-
-    raw = ErcotAPI().hit_ercot_api(
+    raw = _ercot_public_api().hit_ercot_api(
         "/np6-345-cd/act_sys_load_by_wzn",
         operatingDayFrom=str(pd.Timestamp(start).date()),
         operatingDayTo=str(pd.Timestamp(end).date()),
@@ -209,6 +210,36 @@ def load_ercot_actual_load(start: str, end: str) -> pd.DataFrame:
         raw["OperatingDay"], raw["HourEnding"], raw["DSTFlag"]
     )
     df = pd.DataFrame({"load": raw["Total"].to_numpy()}, index=index).sort_index()
+    return df[~df.index.duplicated(keep="first")]
+
+
+def load_ercot_recent_prices(
+    start: str, end: str, location: str = "HB_HOUSTON"
+) -> pd.DataFrame:
+    """Fetch ERCOT day-ahead hourly settlement point prices for `location`, delivery
+    days ``start`` through ``end`` INCLUSIVE, from the Public Data API (``np4-190-cd``).
+
+    Same series as `load_ercot_prices` -- verified identical to the cent across three
+    clock-change weekends (2026-10-06) -- but current to today, where the yearly
+    archive lags ~6 days. Tomorrow's prices appear once the day-ahead market clears,
+    around 13:30 Central.
+
+    Returns a DataFrame indexed by tz-aware hourly interval start with a single
+    ``price`` column ($/MWh).
+    """
+    raw = _ercot_public_api().hit_ercot_api(
+        "/np4-190-cd/dam_stlmnt_pnt_prices",
+        deliveryDateFrom=str(pd.Timestamp(start).date()),
+        deliveryDateTo=str(pd.Timestamp(end).date()),
+        settlementPoint=location,
+        verbose=False,
+    )
+    index = _hour_ending_to_interval_start(
+        raw["DeliveryDate"], raw["HourEnding"], raw["DSTFlag"]
+    )
+    df = pd.DataFrame(
+        {PRICE_COL: raw["SettlementPointPrice"].to_numpy()}, index=index
+    ).sort_index()
     return df[~df.index.duplicated(keep="first")]
 
 
