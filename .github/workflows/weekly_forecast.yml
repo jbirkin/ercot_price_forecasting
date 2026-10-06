@@ -43,16 +43,17 @@ jobs:
           # torch_lstm, gbm and ridge. tf_tcn is historical-only.
 
       - name: Refresh cached data
-        # TODO: src/data.py currently fetches from the DEEP archives, which lag
-        # (price ~6 days, settled load ~25 days). A live job needs the RECENT
-        # endpoints -- get_spp, get_load -- which are current to the minute.
-        run: echo "NOT IMPLEMENTED -- needs recent-endpoint fetchers in src/data.py"
+        # TODO: load is solved -- src.data.load_ercot_actual_load reads the Public Data
+        # API, current to yesterday. Still needed: a recent-price fetcher and a script
+        # that stitches both into data/ercot.parquet. The three ERCOT_* credentials
+        # must be added under Settings -> Secrets and variables -> Actions and passed
+        # in here via `env:`.
+        run: echo "NOT IMPLEMENTED -- needs scripts/refresh_data.py"
 
       - name: Produce next-day forecast
-        # TODO: no entry point exists. run_models.py backtests over history where
-        # actuals are known; this needs fit-on-last-90-days then predict-tomorrow,
-        # with nothing to score against.
-        run: echo "NOT IMPLEMENTED -- needs scripts/forecast_next_day.py"
+        # Reads data/ercot.parquet, which is gitignored -- so this fails until the
+        # refresh step above actually writes it.
+        run: python -m scripts.forecast_next_day
 
       - name: Commit results
         run: |

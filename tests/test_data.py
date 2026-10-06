@@ -83,3 +83,56 @@ def test_tz_correct(monkeypatch):
     )
 
     assert weather.index.tz == prices.index.tz
+
+
+# --- ERCOT Public API: HourEnding -> interval start ------------------------------
+# Inputs mirror the raw API rows exactly (strings for day and hour, bool flag).
+
+
+def _ercot_day(day: str, hours: list[str], repeated: set[int] = frozenset()):
+    """Build the three raw columns for one operating day. `repeated` holds the
+    positions whose DSTFlag is True."""
+    n = len(hours)
+    return (
+        pd.Series([day] * n),
+        pd.Series(hours),
+        pd.Series([i in repeated for i in range(n)]),
+    )
+
+
+def _normal_hours() -> list[str]:
+    return [f"{h:02d}:00" for h in range(1, 25)]
+
+
+def test_hour_ending_is_shifted_back_to_interval_start():
+    from src.data import _hour_ending_to_interval_start
+
+    idx = _hour_ending_to_interval_start(*_ercot_day("2025-06-10", _normal_hours()))
+    assert len(idx) == 24
+    assert idx[0] == pd.Timestamp("2025-06-10 00:00", tz="US/Central")
+    # "24:00" is the last hour of the SAME day, not the first hour of the next.
+    assert idx[-1] == pd.Timestamp("2025-06-10 23:00", tz="US/Central")
+    assert str(idx.tz) == "US/Central"
+
+
+def test_fall_back_day_yields_25_distinct_consecutive_hours():
+    from src.data import _hour_ending_to_interval_start
+
+    hours = _normal_hours()
+    hours.insert(2, "02:00")  # 01:00, 02:00, 02:00, 03:00, ...
+    idx = _hour_ending_to_interval_start(*_ercot_day("2025-11-02", hours, repeated={2}))
+    assert len(idx) == 25 and idx.is_unique
+    # In UTC there is no ambiguity, so every step must be exactly one hour.
+    assert (idx.tz_convert("UTC").to_series().diff().dropna() == pd.Timedelta("1h")).all()
+    # First pass through 01:00 is daylight time (UTC-5); the flagged repeat is standard.
+    assert idx[1].utcoffset() == pd.Timedelta(hours=-5)
+    assert idx[2].utcoffset() == pd.Timedelta(hours=-6)
+
+
+def test_spring_forward_day_yields_23_consecutive_hours():
+    from src.data import _hour_ending_to_interval_start
+
+    hours = [h for h in _normal_hours() if h != "03:00"]
+    idx = _hour_ending_to_interval_start(*_ercot_day("2025-03-09", hours))
+    assert len(idx) == 23
+    assert (idx.tz_convert("UTC").to_series().diff().dropna() == pd.Timedelta("1h")).all()
