@@ -23,9 +23,21 @@ these notes say why it is that shape, what was tried, and what is still untested
 
 ## Open questions
 
+- **The backtest may give exogenous inputs a later cutoff than a trader would have.**
+  `walk_forward` forecasts day D+1 from history through the last hour of day D, for
+  every column. As understood (not yet checked against ERCOT's market documentation),
+  day-ahead bids for D+1 are due at 10:00 on day D and results are published around
+  13:30. Day D's *prices* are known by then, having cleared on D-1. Day D's actual load
+  and temperature after about 10:00 are not. Runs using `--exog load temp_c` therefore
+  see roughly 14 hours of exogenous history that would not exist at bid time;
+  price-only runs are unaffected. Size of the effect is unmeasured. It also decides how
+  the live data file should treat its ragged end (2026-10-06 entry below).
 - **Historical load-forecast vintages** are unavailable through gridstatus (retention
-  is 5–7 days). ERCOT's Public Data API is documented as holding ~7 years and would
-  need an account plus subscription key. Not yet attempted.
+  is 5-7 days). ERCOT's Public Data API is now registered and reachable (2026-10-05
+  entry below) and may serve them; untested. Its actual-load endpoint does work.
+- **Whether to rebuild the dataset on the Public API's actual load** rather than the
+  settled report, so training and live inference share one source. Measured gap is
+  0.56%; closing it costs a full re-baseline.
 - **Deep models may be under-trained** rather than unsuited. `refit_every=14` over a
   90-day window is a small budget; the gap to the naive baseline is a floor, not a
   ceiling.
@@ -41,11 +53,12 @@ these notes say why it is that shape, what was tried, and what is still untested
   not more information), or the extra months dilute recent signal with
   less-representative older grid conditions. Would need an epoch sweep at
   `train_days=180` (does more training time close the gap?) to tell them apart.
-- **`tf_tcn` is not reproducible under re-run** (2026-09-15 entry below). `src/tf_tcn.py`
-  seeds TF and numpy but not op determinism, so every run trains a different model. Fixing
-  it (`tf.config.experimental.enable_op_determinism()` plus constrained threading) is
-  untried, and would pin future runs without recovering any past number. Unknown how wide
-  the run-to-run spread is.
+- **The published `tf_tcn` row predates the determinism fix** (2026-09-15 entry below).
+  `src/tf_tcn.py` now calls `tf.keras.utils.set_random_seed` and
+  `enable_op_determinism()`, and predictions agree to 8 decimal places across separate
+  process invocations (commit 0d98fed). That pins future runs without recovering any
+  past number: the README row is still one draw from the nondeterministic code and has
+  not been regenerated. How wide the run-to-run spread was is unknown.
 - **`results/` is a shared mutable output directory** — `--out` defaults to it, so any run
   overwrites the previous run's predictions, and they are gitignored so nothing is
   recoverable. This has now caused one real data-consistency incident. The
@@ -55,6 +68,100 @@ these notes say why it is that shape, what was tried, and what is still untested
   to the headline table — it costs 75% more fit time for the gain, and the headline
   currently exists specifically to show "every model loses to naive," which this
   result doesn't change (naive is still better on MAE).
+
+## 2026-10-06 — day-ahead prices from the Public Data API match the archive exactly
+
+**Why this ran.** `load_ercot_prices` reads gridstatus's yearly DAM archive, which lags
+about six days. The weekly forecast job needs prices up to the forecast origin, so the
+question was whether the Public Data API serves the same series or merely a similar one
+(as turned out to be the case for load, 2026-10-05 entry below).
+
+**What was added.** Two fetchers in `src/data.py`: `load_ercot_recent_prices`
+(`/np4-190-cd/dam_stlmnt_pnt_prices`, filtered by `settlementPoint`) and
+`load_ercot_actual_load` (`/np6-345-cd/act_sys_load_by_wzn`). Both endpoints label rows
+by day, `HourEnding` and `DSTFlag`, so one helper, `_hour_ending_to_interval_start`,
+converts either to tz-aware interval starts.
+
+**Result: it is the same series.** API rows for `HB_HOUSTON`, converted with that
+helper and inner-joined to the cached archive prices in `data/ercot.parquet`:
+
+| delivery days | API rows | matched | max abs difference |
+|---|---|---|---|
+| 2025-11-01..03 (fall-back) | 73 | 73 | 0.0 |
+| 2025-03-08..10 (spring-forward) | 71 | 71 | 0.0 |
+| 2024-11-02..04 (fall-back) | 73 | 73 | 0.0 |
+
+To reproduce: `load_ercot_recent_prices(a, b)` joined to
+`pd.read_parquet("data/ercot.parquet")["price"]` on the index, for each range above.
+So unlike load, switching the live job to the API introduces no source caveat for price.
+
+**This also settles which fall-back row is which.** The unflagged `02:00` row is the
+first pass through 01:00 (CDT, UTC-5); the row with `DSTFlag=True` is the repeat (CST,
+UTC-6). On 2025-11-02 the two prices are 45.35 and 46.86, and they match the archive
+only in that order. The load data could not show this, because the two load sources
+differ by hundreds of MW in every hour. Note the meaning is inverted relative to pandas:
+`tz_localize(ambiguous=...)` takes True to mean daylight time, so the helper passes
+`~dst_flag`.
+
+**The API does not return rows in time order.** On 2025-11-02 the flagged row came back
+ahead of the unflagged one. Both fetchers sort by the converted index, and
+`tests/test_data.py` feeds the price fetcher out-of-order rows to hold that in place.
+
+**Publication timing, as observed at 10:53 Central on 2026-10-06.** Prices were
+available through delivery day 2026-10-06 and absent for 2026-10-07. Actual load was
+available through 2026-10-05. Open-Meteo's archive temperature was available through
+2026-10-06 00:00. The three inputs therefore end at different times on any given
+morning; see the first open question above.
+
+**Not yet built:** the script that stitches the three series into the live job's data
+file. The workflow's refresh step is still a stub.
+
+## 2026-10-05 — ERCOT's Public Data API closes the load-source question, and measures a 0.56% gap
+
+**Why this came up.** Building the live forecast needs load right up to the forecast
+origin. `src/data.py` uses `get_hourly_load_post_settlements`, which lags ~25 days --
+useless live. gridstatus's realtime `get_load` is current to the minute but only
+reaches back ~14-25 days, and crucially **the two never overlap**: realtime stops
+before settled starts. So a live job feeding realtime load to models trained on settled
+load would have been a distribution shift that could not be measured at all, only
+guessed at.
+
+**What the Public Data API provides.** Registering at apiexplorer.ercot.com (free; a
+subscription key is generated by subscribing to the "Public API" product, which is a
+separate step from signing up) exposes `/np6-345-cd/act_sys_load_by_wzn`, *Actual
+System Load by Weather Zone*: hourly actual load, published next operating day, with
+years of history. `np6-346-cd` serves the same by forecast zone. gridstatus has no
+wrapper method for either, so they are reached via `api.hit_ercot_api(endpoint,
+operatingDayFrom=..., operatingDayTo=...)`.
+
+**The measurement, over 168 hours of 2024-06-01..07:**
+
+| | value |
+|---|---|
+| mean absolute difference | 307 MW |
+| as a share of load | 0.56% |
+| max absolute difference | 1,079 MW |
+| direction | API consistently **higher** than settled |
+
+The gap is systematic rather than noise, which is what settlement reconciliation
+implies: the operational figure is published next-day, the settled one is reconciled
+later. The point is that it is now a known 0.56%, not an unmeasurable unknown.
+
+**Two format details that would silently corrupt the series if missed.** `HourEnding`
+is 1-indexed and denotes the hour *ending*, so `01:00` is the midnight hour and the
+values must be shifted back one hour. And a `DSTFlag` column disambiguates the
+fall-back hour explicitly -- better than the archive path, which has to infer it.
+
+**What this does and does not change.** It does not affect the 2026-10-05 architecture
+backtest: every arm there draws load from the same frozen snapshot, so the discrepancy
+is common to all of them and cancels out of the comparison. It does mean that every
+absolute number in the README carries a 0.56% load-source caveat, and that a live
+system fed API load would see inputs drawn slightly differently from its training data.
+
+**Untested:** whether rebuilding the whole dataset on `np6-345-cd` and re-establishing
+the baseline is worth the compute. That would make training and live inference draw
+from one series and remove the discrepancy entirely rather than bounding it -- at the
+cost of shifting every published number slightly.
 
 ## 2026-09-15 — five of six models reproduce exactly on re-run; `tf_tcn` does not
 

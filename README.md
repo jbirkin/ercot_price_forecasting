@@ -67,9 +67,10 @@ ratio = battery dispatch revenue realised from the forecast, as a fraction of a
 perfect-foresight oracle.*
 
 *Reproducibility caveat: re-running this backtest reproduces five of these six rows
-bit-for-bit. The TF temporal CNN does not — `tf.random.set_seed` is not sufficient for
-determinism on CPU, so its row is one draw rather than a fixed property of the
-architecture (2026-09-15 logbook entry).*
+bit-for-bit. The TF temporal CNN row does not: it was produced before `src/tf_tcn.py`
+enabled op-level determinism, so it is one draw rather than a fixed property of the
+architecture (2026-09-15 logbook entry). The code is now deterministic across runs, but
+this row has not been regenerated since.*
 
 ### What actually happened
 
@@ -107,8 +108,8 @@ Averages hide everything that matters in this market. For the LSTM:
   spike predicted within ±3 hours**, only 18% were near misses. MSE training gives the
   model no reason to react early to a spike it has never been shown a comparable
   precedent for.
-- **61% of total error sits in the evening peak, hours 16:00–21:00** — hour 19 alone
-  carries 13%. This is ERCOT's real duck-curve pattern (solar drops off, demand is
+- **48% of total error sits in the six evening-peak hours, 16:00–21:00** (a quarter of
+  the day) — hour 19 alone carries 13%. This is ERCOT's real duck-curve pattern (solar drops off, demand is
   still high); the synthetic generator used earlier in the project did not reproduce it.
 - **Peaks are systematically under-predicted.** On the worst day (2024-05-08) the
   actual peak hit $2,215.08/MWh against a forecast of $70.97 — an underprediction of
@@ -127,7 +128,8 @@ Averages hide everything that matters in this market. For the LSTM:
 - [x] Phase 2 — scikit-learn gradient boosting + ridge + feature engineering
 - [x] Phase 3 — PyTorch LSTM + TensorFlow dilated temporal CNN
 - [x] Phase 4 — real ERCOT data pull + forecast-miss writeup
-- [ ] Phase 5 — Plotly Dash dashboard
+- [ ] Phase 5 — Plotly Dash dashboard (Backtest tab built; Live Forecast tab and
+      deployment pending)
 
 All six forecasters run under one harness and are compared on identical folds:
 
@@ -176,10 +178,13 @@ scripts/
   run_backtest.py # CLI: baselines only
   run_models.py   # CLI: all six models, one comparison table
   plot_results.py # CLI: figures from a saved run
+  forecast_next_day.py # CLI: fit on recent history, predict the next 24h (live job)
+  dashboard.py    # Plotly Dash app over a saved run
 tests/
   test_no_leakage.py  # 13 tests asserting no future data reaches a forecast
   test_losses.py      # 4 tests locking in weighted_mse_loss's spike-weighting behaviour
-  test_data.py        # 3 tests locking in load_weather's DST/timezone handling
+  test_data.py        # 7 tests: load_weather DST/timezone handling, and ERCOT's
+                      # HourEnding/DSTFlag conversion for the Public Data API fetchers
 ```
 
 ## How leakage is prevented
