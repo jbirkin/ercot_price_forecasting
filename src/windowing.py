@@ -121,6 +121,40 @@ def make_future_windows(
     return np.stack(blocks)
 
 
+def compact_calendar(cal_block: np.ndarray) -> np.ndarray:
+    """Summarise each window's horizon calendar in a few numbers per window.
+
+    `cal_block` is (n_windows, horizon, n_calendar): for every window, the calendar
+    features of each of its forecast hours, in the column order `calendar_features`
+    emits -- hour_sin, hour_cos, dow_sin, dow_cos, month_sin, month_cos, is_weekend.
+
+    The hours of a horizon are consecutive, so every row after the first follows from
+    the first by counting. The one thing the first row cannot say is whether the
+    block crosses midnight into a different kind of day, so the summary is the first
+    hour's full calendar row followed by the LAST hour's is_weekend flag.
+
+    Returns (n_windows, n_calendar + 1).
+    """
+    return np.concatenate([cal_block[:, 0, :], cal_block[:, -1, -1:]], axis=1)
+
+
+def flatten_future_block(
+    x_future: np.ndarray, n_calendar: int, compact: bool = False
+) -> np.ndarray:
+    """Flatten (n_windows, horizon, n_channels) to one row per window for the head.
+
+    With `compact`, the calendar channels are replaced by `compact_calendar`'s
+    summary; any published-forecast channels after them are kept hour by hour, since
+    those genuinely differ from one forecast hour to the next.
+    """
+    n = x_future.shape[0]
+    if not compact:
+        return x_future.reshape(n, -1)
+    cal = compact_calendar(x_future[:, :, :n_calendar])
+    rest = x_future[:, :, n_calendar:].reshape(n, -1)
+    return np.concatenate([cal, rest], axis=1).astype(x_future.dtype)
+
+
 def make_supervised(
     channels: np.ndarray,
     lookback: int,

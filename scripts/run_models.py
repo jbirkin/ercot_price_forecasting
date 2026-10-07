@@ -140,6 +140,12 @@ def build_factory(name: str, args) -> tuple:
     future_note = f", future_exog={future_exog}" if future_exog else ""
     exog_note = f", exog={exog}" if exog else ""
     spike_note = f", spike_alpha={args.spike_alpha}" if args.spike_alpha else ""
+    seed_note = f", seed={args.seed}" if args.seed else ""
+    cal_note = (
+        f", future_calendar={args.future_calendar}"
+        if args.future_calendar != "full"
+        else ""
+    )
     if name == "torch_lstm":
         from src.torch_lstm import TorchLSTMForecaster
 
@@ -152,12 +158,14 @@ def build_factory(name: str, args) -> tuple:
                     verbose=args.verbose,
                     exog=exog,
                     future_exog=future_exog,
+                    future_calendar=args.future_calendar,
                     spike_alpha=args.spike_alpha,
+                    seed=args.seed,
                 ),
                 refit_every=args.refit_every,
                 horizon=horizon,
             ),
-            f"refit every {args.refit_every} origins{exog_note}{future_note}{spike_note}",
+            f"refit every {args.refit_every} origins{exog_note}{future_note}{cal_note}{spike_note}{seed_note}",
         )
     if name == "tf_tcn":
         from src.tf_tcn import TFTemporalCNNForecaster
@@ -192,12 +200,16 @@ def main() -> None:
     ap.add_argument("--gbm-iter", type=int, default=300)
     ap.add_argument("--refit-every", type=int, default=14,
                     help="how many origins a neural model is reused for (see src/refit.py)")
+    ap.add_argument("--future-calendar", choices=["full", "compact"], default="full",
+                    help="torch_lstm only: per-hour horizon calendar, or a per-window summary")
     ap.add_argument("--future-exog", nargs="*", default=[],
                     help="known-ahead columns fed over the horizon, e.g. --future-exog temp_c_fc")
     ap.add_argument("--exog", nargs="*", default=[],
                     help="extra past-value columns to feed the DL models, e.g. --exog load")
     ap.add_argument("--spike-alpha", type=float, default=0.0,
                     help="torch_lstm only: weight for spike-weighted MSE (see src/torch_lstm.py)")
+    ap.add_argument("--seed", type=int, default=0,
+                    help="torch_lstm only: RNG seed, for measuring run-to-run spread")
     ap.add_argument("--periods", type=int, default=24 * 365,
                     help="hours of synthetic data to generate")
     ap.add_argument("--quick", action="store_true",
@@ -307,7 +319,9 @@ def main() -> None:
         "lookback": args.lookback,
         "refit_every": args.refit_every,
         "epochs": args.epochs,
+        "seed": args.seed,
         "future_exog": list(args.future_exog),
+        "future_calendar": args.future_calendar,
         "n_folds": int(n_folds),
         "models": list(predictions.keys()),
     }

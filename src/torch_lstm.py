@@ -53,6 +53,7 @@ class _LSTMNet:
         horizon: int,
         dropout: float,
         n_future_channels: int = 0,
+        future_dim: int | None = None,
     ):
         import torch
         import torch.nn as nn
@@ -70,7 +71,13 @@ class _LSTMNet:
                 # The known-ahead block is flattened and concatenated onto the
                 # encoder's final hidden state, so the head sees "what the past week
                 # taught me" beside "what is already known about the next 24 hours".
-                head_in = hidden + horizon * n_future_channels
+                # `future_dim` overrides the per-hour layout when the block has been
+                # summarised before it gets here (future_calendar="compact").
+                head_in = hidden + (
+                    future_dim
+                    if future_dim is not None
+                    else horizon * n_future_channels
+                )
                 self.head = nn.Sequential(
                     nn.Linear(head_in, hidden),
                     nn.ReLU(),
@@ -111,6 +118,7 @@ class TorchLSTMForecaster:
         price_col: str = PRICE_COL,
         exog: tuple[str, ...] = (),
         future_exog: tuple[str, ...] = (),
+        future_calendar: str = "full",
         spike_alpha: float = 0.0,
         spike_quantile: float = 0.95,
         seed: int = 0,
@@ -128,6 +136,9 @@ class TorchLSTMForecaster:
         self.price_col = price_col
         self.exog = exog
         self.future_exog = future_exog
+        if future_calendar not in ("full", "compact"):
+            raise ValueError(f"future_calendar must be 'full' or 'compact', got {future_calendar!r}")
+        self.future_calendar = future_calendar
         self.spike_alpha = spike_alpha
         self.spike_quantile = spike_quantile
         self.seed = seed
@@ -167,19 +178,35 @@ class TorchLSTMForecaster:
         train_prices_raw = prep["y_train"] * price_std + price_mean
         spike_threshold = float(np.quantile(train_prices_raw, self.spike_quantile))
 
+        # "full" hands the head every forecast hour's calendar row; "compact" hands it
+        # a per-window summary, which carries the same information in far fewer inputs.
+        X_future_train, X_future_val_np = prep["X_future_train"], prep["X_future_val"]
+        future_dim = None
+        if self.future_calendar == "compact":
+            from .windowing import flatten_future_block
+
+            X_future_train = flatten_future_block(
+                X_future_train, self._n_future_calendar, compact=True
+            )
+            X_future_val_np = flatten_future_block(
+                X_future_val_np, self._n_future_calendar, compact=True
+            )
+            future_dim = X_future_train.shape[1]
+
         ds = TensorDataset(
             torch.from_numpy(prep["X_train"]),
-            torch.from_numpy(prep["X_future_train"]),
+            torch.from_numpy(X_future_train),
             torch.from_numpy(prep["y_train"]),
         )
         dl = DataLoader(ds, batch_size=self.batch_size, shuffle=True, drop_last=False)
         X_val = torch.from_numpy(prep["X_val"])
-        X_future_val = torch.from_numpy(prep["X_future_val"])
+        X_future_val = torch.from_numpy(X_future_val_np)
         y_val = torch.from_numpy(prep["y_val"])
 
         self.net = _LSTMNet(
             n_channels=prep["n_channels"],
             n_future_channels=prep["n_future_channels"],
+            future_dim=future_dim,
             hidden=self.hidden,
             layers=self.layers,
             horizon=horizon,
@@ -293,7 +320,12 @@ class TorchLSTMForecaster:
             block[:, self._n_future_calendar + i] = scaler.transform(
                 block[:, self._n_future_calendar + i]
             )
-        x_future = torch.from_numpy(block[None, ...].astype(np.float32))
+        block = block[None, ...].astype(np.float32)
+        if self.future_calendar == "compact":
+            from .windowing import flatten_future_block
+
+            block = flatten_future_block(block, self._n_future_calendar, compact=True)
+        x_future = torch.from_numpy(block)
 
         self.net.eval()
         with torch.no_grad():
