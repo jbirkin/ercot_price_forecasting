@@ -58,8 +58,8 @@ this table is the headline snapshot (`results/model_comparison.csv`).
 | **seasonal-naive 24h** | **11.55** | 49.88 | 0.458 | **0.803** | 0% (reference) | 0.1s |
 | seasonal-naive 168h | 14.51 | 53.38 | 0.296 | 0.793 | −25.7% | 0.1s |
 | ridge | 13.15 | 41.17 | 0.358 | 0.839 | −13.9% | 4s |
-| gradient boosting | 12.79 | 43.00 | 0.469 | 0.732 | −10.7% | 583s |
-| PyTorch LSTM | 12.59 | **39.45** | 0.246 | 0.718 | −9.0% | 2027s |
+| gradient boosting | 12.79 | 43.00 | 0.469 | 0.732 | −10.7% | 598s |
+| PyTorch LSTM | 12.59 | **39.45** | 0.246 | 0.718 | −9.0% | 1823s |
 | TF temporal CNN | 13.97 | 41.85 | 0.126 | 0.345 | −21.0% | 3081s |
 
 *Skill vs naive = MAE improvement over the better seasonal-naive baseline. Capture
@@ -160,6 +160,30 @@ python -m scripts.run_backtest          # synthetic data, baselines
 Real ERCOT data is pulled via `gridstatus` and cached locally
 (`python -m scripts.pull_data`, see `src/data.py`); the Results table above and the
 `logbook/` are all real-data runs.
+
+## Data sources
+
+- **Prices and load:** ERCOT (Electric Reliability Council of Texas) public market data,
+  fetched through [`gridstatus`](https://github.com/gridstatus/gridstatus) and ERCOT's
+  Public Data API. ERCOT does not guarantee the accuracy of analyses built on its data,
+  and nothing here is endorsed by ERCOT.
+- **Temperature:** [Weather data by Open-Meteo.com](https://open-meteo.com/), licensed
+  under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The values are used
+  as published for one Houston grid point; where the day-ahead forecast archive has
+  gaps, they are filled with observed temperature (see the logbook).
+
+## How this was built
+
+This project was built in collaboration with Claude, Anthropic's AI coding assistant,
+used as a pair programmer and tutor. The questions asked, the experiments chosen and the
+conclusions drawn are mine. The assistant wrote much of the scaffolding; I wrote and
+tested selected functions myself as a way of learning the methods, and reviewed the
+rest. Commits made this way carry a `Co-Authored-By` line.
+
+## Licence
+
+Code is released under the MIT licence (see `LICENSE`). The data belongs to its
+sources and is covered by their terms, above.
 
 ## Setup
 

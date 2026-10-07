@@ -13,6 +13,7 @@ variable against a result already on disk.
 """
 from __future__ import annotations
 
+import os
 import sys
 
 import numpy as np
@@ -64,7 +65,8 @@ def main() -> None:
               f"{mae38 if fold == 38 else mae156:.2f}")
 
     tag = str(ALPHA).replace(".", "p")
-    scratch = "/tmp/claude-1000/-home-jack-Documents-career/5eee78c0-d81a-4afa-a7f2-56c6fd178b43/scratchpad"
+    scratch = "results/scratch"
+    os.makedirs(scratch, exist_ok=True)
     np.save(f"{scratch}/pred38_spikeweighted_a{tag}.npy", pred38)
     np.save(f"{scratch}/pred156_spikeweighted_a{tag}.npy", pred156)
 

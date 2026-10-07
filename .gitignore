@@ -16,3 +16,4 @@ outputs/
 
 # Local checkout of the live-data branch (a git worktree), read by the dashboard.
 /live-data/
+/results/scratch/

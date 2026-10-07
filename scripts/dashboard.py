@@ -743,6 +743,15 @@ def build_app() -> Dash:
                     ),
                 ],
             ),
+            html.Div(
+                [
+                    "Price and load data: ERCOT. ",
+                    html.A("Weather data by Open-Meteo.com", href="https://open-meteo.com/",
+                           target="_blank", style={"color": MUTED}),
+                    " (CC BY 4.0).",
+                ],
+                style={"padding": "0 32px 32px", "fontSize": "12px", "color": MUTED},
+            ),
         ],
         style={
             "background": BG,

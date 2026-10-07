@@ -1,13 +1,9 @@
 # Project context for Claude Code
 
-This is a **time-series electricity-price forecasting** portfolio project. Goal: a
-concrete, resume-grade forecasting project demonstrating scikit-learn + PyTorch +
-TensorFlow, walk-forward backtesting, and an energy-market economic evaluation.
-
-It exists to fill a real gap: the owner (an AI Engineer / ex-physicist) has deep
-statistical/ML rigor but **no prior time-series *forecasting* project**. This repo is
-that project. Keep everything honest and defensible in an interview — no overstated
-claims, report results that actually hold.
+This is a **time-series electricity-price forecasting** project: scikit-learn, PyTorch
+and TensorFlow models compared under one walk-forward backtest, with an energy-market
+economic evaluation. Keep everything honest and defensible: no overstated claims, and
+report only results that actually hold.
 
 ## What this models
 
