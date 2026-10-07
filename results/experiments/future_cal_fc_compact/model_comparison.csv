@@ -1,0 +1,2 @@
+model,mae,rmse,spike_threshold,spike_precision,spike_recall,spike_f1,dispatch_realized,dispatch_oracle,dispatch_capture_ratio,fit_seconds,note
+torch_lstm,12.96235306043049,39.33316254797913,67.20199999999997,0.3866995073891626,0.20442708333333334,0.26746166950596256,78090.08700000001,109576.24,0.7126552891393244,3918.9,"refit every 14 origins, exog=('load', 'temp_c'), future_exog=('temp_c_fc',), future_calendar=compact"

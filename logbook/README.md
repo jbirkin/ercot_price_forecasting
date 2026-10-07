@@ -23,11 +23,12 @@ these notes say why it is that shape, what was tried, and what is still untested
 
 ## Open questions
 
-- **Does the day-ahead temperature forecast help once the calendar is compact?**
-  (2026-10-06 entry below.) Untested: `--future-exog temp_c_fc --future-calendar
-  compact`, on seeds 0 and 1, against the old architecture's two seeds. The single
-  existing forecast run used the full calendar, so its 0.763 capture is neither
-  confirmed nor a fair measure of the forecast's value.
+- **Forward-looking inputs that actually move day-ahead prices are untried.** The
+  temperature forecast gave no measurable benefit (2026-10-07 entry below), and
+  temperature is a weak stand-in for what changes price from one day to the next:
+  ERCOT's own load, wind and solar forecasts, and outages. The known-ahead route now
+  exists to carry them (`--future-exog`), and the Public Data API may serve their
+  historical vintages; neither has been tested.
 - **Single-seed LSTM comparisons elsewhere in this logbook predate the seed-spread
   measurement** (0.25 MAE between two seeds of the same configuration). The
   `load_90d` / `load_temp_90d` / `spike_alpha05` conclusions have not been re-read
@@ -67,6 +68,56 @@ these notes say why it is that shape, what was tried, and what is still untested
   to the headline table — it costs 75% more fit time for the gain, and the headline
   currently exists specifically to show "every model loses to naive," which this
   result doesn't change (naive is still better on MAE).
+
+## 2026-10-07 — temperature forecast with a compact calendar: no measurable benefit
+
+**Why this ran.** The one earlier run with the day-ahead temperature forecast
+(`future_cal_fc`, variant B) had the highest capture of any LSTM run, 0.763, but it was
+a single seed and it carried the full 168-input calendar that the 2026-10-06 entry
+showed to be harmful. This reruns it with the compact calendar on two seeds:
+`--exog load temp_c --future-exog temp_c_fc --future-calendar compact`, plus `--seed 1`.
+
+| configuration | folder | seed | MAE | RMSE | spike recall | spike precision | capture |
+|---|---|---|---|---|---|---|---|
+| old architecture | `load_temp_90d` | 0 | 12.545 | 39.357 | 0.279 | 0.343 | 0.737 |
+| old architecture | `load_temp_90d_seed1` | 1 | 12.799 | 39.208 | 0.281 | 0.345 | 0.739 |
+| compact calendar | `future_cal_compact` | 0 | 12.768 | 39.689 | 0.258 | 0.334 | 0.730 |
+| compact calendar | `future_cal_compact_seed1` | 1 | 13.148 | 39.417 | 0.284 | 0.319 | 0.726 |
+| compact calendar + forecast | `future_cal_fc_compact` | 0 | 12.962 | 39.333 | 0.204 | 0.387 | 0.713 |
+| compact calendar + forecast | `future_cal_fc_compact_seed1` | 1 | 13.082 | 40.094 | 0.233 | 0.324 | 0.753 |
+| full calendar + forecast (variant B) | `future_cal_fc` | 0 | 13.435 | 40.039 | 0.257 | 0.294 | 0.763 |
+
+**Result.** Nothing improves. Capture averages 0.733 with the forecast against 0.728
+without it and 0.738 for the old architecture; MAE averages 13.02 against 12.96 and
+12.67. Spike recall is somewhat lower with the forecast (0.20, 0.23) than without
+(0.26, 0.28). Capture with the forecast moves by 0.04 between two seeds, which is as
+large as the gain variant B appeared to show, so that 0.763 is best read as noise.
+
+**What this does and does not show.** Two seeds per configuration cannot rule out a
+small effect in either direction. It does show there is no case for moving the
+known-ahead architecture into the live job as it stands: neither tomorrow's calendar
+nor tomorrow's temperature forecast makes the LSTM measurably better.
+
+**Context: where seasonal-naive wins and loses.** From the headline run's predictions
+(`baseline_640`, seasonal_naive_24h against torch_lstm, 15,360 hours; spike hours are
+those at or above the 95th percentile of actual price, $67.20):
+
+| | seasonal-naive | LSTM |
+|---|---|---|
+| median absolute error | 4.89 | 7.16 |
+| MAE, non-spike hours (95%) | 8.14 | 9.49 |
+| MAE, spike hours (5%) | 76.35 | 71.48 |
+| RMSE | 49.88 | 39.45 |
+| days with the lower MAE | 65% | 35% |
+| std of predictions (actual: 41.5) | 41.5 | 17.5 |
+
+Naive is better on typical hours and worse on the largest misses. Its predictions have
+the real spread because they are real prices, where the MSE-trained LSTM's vary less
+than half as much. The rank correlation between one day's 24 hourly prices and the
+previous day's has a median of 0.85, which is why yesterday's shape captures so much
+battery revenue. A day-ahead price already reflects the market's view of load, wind,
+solar and outages; the models here are asked to improve on that with past price, load
+and temperature only, which is less than the market had.
 
 ## 2026-10-06 — known-ahead covariates: the calendar adds nothing; a stale-calendar bug; a head that was too wide
 
