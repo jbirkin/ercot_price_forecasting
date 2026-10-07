@@ -1,0 +1,16 @@
+{
+  "source": "real ERCOT (data/ercot_2024_2025_fc.parquet)",
+  "git_commit": "643698c-dirty",
+  "train_days": 90,
+  "horizon": 24,
+  "step": 24,
+  "lookback": 168,
+  "refit_every": 14,
+  "epochs": 60,
+  "seed": 1,
+  "future_exog": [],
+  "n_folds": 640,
+  "models": [
+    "torch_lstm"
+  ]
+}

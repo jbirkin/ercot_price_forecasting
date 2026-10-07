@@ -23,6 +23,15 @@ these notes say why it is that shape, what was tried, and what is still untested
 
 ## Open questions
 
+- **Does the day-ahead temperature forecast help once the calendar is compact?**
+  (2026-10-06 entry below.) Untested: `--future-exog temp_c_fc --future-calendar
+  compact`, on seeds 0 and 1, against the old architecture's two seeds. The single
+  existing forecast run used the full calendar, so its 0.763 capture is neither
+  confirmed nor a fair measure of the forecast's value.
+- **Single-seed LSTM comparisons elsewhere in this logbook predate the seed-spread
+  measurement** (0.25 MAE between two seeds of the same configuration). The
+  `load_90d` / `load_temp_90d` / `spike_alpha05` conclusions have not been re-read
+  against it.
 - **Historical load-forecast vintages** are unavailable through gridstatus (retention
   is 5-7 days). ERCOT's Public Data API is now registered and reachable (2026-10-05
   entry below) and may serve them; untested. Its actual-load endpoint does work.
@@ -58,6 +67,106 @@ these notes say why it is that shape, what was tried, and what is still untested
   to the headline table — it costs 75% more fit time for the gain, and the headline
   currently exists specifically to show "every model loses to naive," which this
   result doesn't change (naive is still better on MAE).
+
+## 2026-10-06 — known-ahead covariates: the calendar adds nothing; a stale-calendar bug; a head that was too wide
+
+**What was built.** A route for information about the forecast day that is genuinely
+known before it starts. `walk_forward(known_future_cols=...)` hands a forecaster only
+the whitelisted columns of the horizon rows and refuses the price column outright.
+`build_future_channels` and `make_future_windows` (`src/windowing.py`) build the
+matching training block; `TorchLSTMForecaster` concatenates it onto the encoder's final
+hidden state before the head; `PeriodicRefit` forwards it on reuse days. Two variants
+were run: **A**, horizon calendar only, and **B**, calendar plus `temp_c_fc`
+(Open-Meteo's day-ahead forecast vintage, `--future-exog temp_c_fc`).
+
+**Comparator.** `load_temp_90d`: the same past inputs (`--exog load temp_c`) on the
+pre-change architecture, run from `master`. Inputs are identical -- `data/ercot.parquet`
+and `data/ercot_2024_2025.parquet` compare equal with `cmp`, and the `_fc` file differs
+only by the added column. All runs: 640 folds, `train_days=90`, `epochs=60`,
+`refit_every=14`. The seasonal-naive reference is MAE 11.548, capture 0.803; nothing
+below beats it.
+
+**Results, every run.** `scripts/run_models.py` gained `--seed` (default 0, torch_lstm
+only) to measure run-to-run spread, which had never been done for the LSTM.
+
+| run | folder | seed | MAE | RMSE | spike recall | spike precision | capture |
+|---|---|---|---|---|---|---|---|
+| old architecture | `load_temp_90d` | 0 | 12.545 | 39.357 | 0.279 | 0.343 | 0.737 |
+| old architecture | `load_temp_90d_seed1` | 1 | 12.799 | 39.208 | 0.281 | 0.345 | 0.739 |
+| A, **with the bug** | `future_cal` | 0 | 13.279 | 40.756 | 0.072 | 0.189 | 0.694 |
+| A, **with the bug** | `future_cal_seed1` | 1 | 13.023 | 40.337 | 0.103 | 0.333 | 0.740 |
+| A, fixed, full calendar | `future_cal_fixed` | 0 | 13.960 | 41.096 | 0.167 | 0.233 | 0.720 |
+| A, fixed, full calendar | `future_cal_fixed_seed1` | 1 | 13.167 | 40.172 | 0.193 | 0.311 | 0.741 |
+| A, fixed, compact calendar | `future_cal_compact` | 0 | 12.768 | 39.689 | 0.258 | 0.334 | 0.730 |
+| A, fixed, compact calendar | `future_cal_compact_seed1` | 1 | 13.148 | 39.417 | 0.284 | 0.319 | 0.726 |
+| B, full calendar | `future_cal_fc` | 0 | 13.435 | 40.039 | 0.257 | 0.294 | 0.763 |
+
+Each row is `python -m scripts.run_models --real --models torch_lstm --exog load temp_c`
+plus `--seed 1`, `--future-calendar compact` or `--future-exog temp_c_fc` as the row
+says; the two original runs are `scripts/run_future_covariates_experiment.sh`.
+
+**The first variant-A results were wrong: a stale calendar.** `PeriodicRefit` reuses a
+trained model for 14 origins and refreshes its input window on each. It did not
+refresh `_last_history_ts`, from which `TorchLSTMForecaster.predict` rebuilds the
+horizon calendar when the harness passes no `known_future`. So on 13 of every 14
+origins the calendar was built for the day after the last refit. The first forecast day
+is a Sunday and 14 days is two weeks, so every refit lands on a Sunday: the model was
+told every forecast day was a Sunday. Variant B was unaffected, because with a
+`future_exog` column the calendar comes from the `known_future` frame's own index.
+
+It was found from the predictions, not the code. Variant A under-predicted by about $4
+on both seeds, which ruled out seed noise, and the split by day type showed where:
+
+| run | mean prediction, weekdays | mean prediction, weekends | bias, weekdays |
+|---|---|---|---|
+| actual | 33.56 | 28.33 | |
+| old architecture (seeds 0, 1) | 33.43, 33.85 | 30.04, 30.56 | -0.13, +0.29 |
+| A with the bug (seeds 0, 1) | 28.10, 27.95 | 27.96, 28.17 | -5.47, -5.61 |
+| A fixed, full calendar (seeds 0, 1) | 32.14, 32.31 | 27.69, 27.70 | -1.42, -1.25 |
+| A fixed, compact calendar (seeds 0, 1) | 33.32, 33.18 | 29.41, 29.04 | -0.24, -0.38 |
+
+(From each run's `predictions_torch_lstm.parquet`, split on `index.dayofweek >= 5`.)
+Fixed in 673c69c. `tests/test_refit.py` runs a real LSTM through the wrapper over
+several origins and asserts the calendar is built for the day being forecast; no
+earlier test exercised the wrapper, the calendar-only path and more than one origin
+together. The two buggy result folders are kept as a record and must not be cited as
+measurements of the architecture.
+
+**With the bug fixed, the full calendar still hurt, and the cause was head width.** The
+block is 7 calendar values for each of 24 hours, so the head's first layer went from 64
+inputs to 232: 10,752 extra weights, fitted from 1,674 training windows per refit. But
+the 24 rows are consecutive hours, so all of them follow from the first. Summarising
+the block as the first hour's row plus the last hour's `is_weekend` flag
+(`compact_calendar`, `--future-calendar compact`: 8 inputs, 512 extra weights) carries
+the same information, and spike recall and precision return to the old architecture's
+level. The alternative explanation -- that an easily learned calendar input crowds out
+attention to recent history -- is not supported: the compact model has the same
+calendar available and its spike detection is unharmed.
+
+**What is established.**
+
+- The horizon calendar gives no benefit in either form. Compact is roughly level with
+  the old architecture (MAE 12.77 and 13.15 against 12.55 and 12.80; capture 0.730 and
+  0.726 against 0.737 and 0.739). The past window already carries calendar channels,
+  so this was the expected outcome.
+- The LSTM's seed-to-seed spread is not negligible: 0.25 MAE for the old architecture,
+  0.38 with the compact calendar, 0.79 with the full one. Earlier single-run
+  comparisons in this logbook that differ by less than that should be read with it in
+  mind.
+
+**What is not established.**
+
+- Whether the temperature forecast helps. Variant B has the highest capture of any LSTM
+  run (0.763), but it is one seed, and it carried the full 168-input calendar that
+  damaged variant A. See open questions.
+- Why the full calendar predicted weekends more accurately (27.7 against an actual
+  28.3) than either the old architecture (30.3) or the compact one (29.2).
+
+**A note on `temp_c_fc`.** Open-Meteo's forecast archive does not reach the start of
+2024; `fill_missing_forecast` fills the leading gap with observed temperature. That gap
+is the first 438 hours (to 2024-01-19 06:00), which lies inside the first training
+windows and before the first forecast day (2024-03-31), so no scored horizon uses a
+filled value.
 
 ## 2026-10-05 — ERCOT's Public Data API closes the load-source question, and measures a 0.56% gap
 
