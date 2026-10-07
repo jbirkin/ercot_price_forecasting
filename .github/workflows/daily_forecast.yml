@@ -1,0 +1,100 @@
+# Daily live forecast: refresh data, refit the live models, publish tomorrow's
+# predictions for the dashboard to read.
+#
+# Timing is set by ERCOT's day-ahead market. Submissions for day D+1 close at 10:00
+# Central on day D and results are posted by 13:30, so a forecast of D+1 is only a
+# forecast if it is made before 10:00 on day D. By then day D's prices are published
+# in full; its load and temperature are not, which is why scripts/refresh_data.py lags
+# those two columns by 24 hours.
+#
+# Scheduled runs were switched on 2026-10-07, after two manual runs succeeded.
+name: daily-forecast
+
+on:
+  workflow_dispatch:        # manual trigger, for testing a change
+  schedule:
+    # 12:00 UTC = 07:00 Central in summer, 06:00 in winter. GitHub cron is ALWAYS UTC
+    # and does not observe DST. Either way it is hours before the 10:00 close, which
+    # matters because scheduled runs can start late when GitHub is busy.
+    - cron: "0 12 * * *"
+
+permissions:
+  contents: write           # the job pushes its results to the live-data branch
+
+concurrency:
+  group: daily-forecast     # never let two runs overlap and fight over the same files
+  cancel-in-progress: false
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30     # a hung API call should not burn the monthly minute budget
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Results live on their own branch so master's history stays the project's code
+      # history rather than a commit per day from a bot. Checked out beside the code.
+      - uses: actions/checkout@v4
+        with:
+          ref: live-data
+          path: live-data
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # pinned: src/ uses PEP 701 f-strings, 3.12+ only
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # CPU-only torch: the default wheel pulls ~800MB of CUDA this never uses.
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install pandas numpy scikit-learn pyarrow gridstatus requests tzdata
+          # NOTE: deliberately NOT installing tensorflow -- the live models are
+          # torch_lstm, gbm and ridge. tf_tcn is historical-only.
+
+      - name: Refresh data
+        env:
+          ERCOT_API_USERNAME: ${{ secrets.ERCOT_API_USERNAME }}
+          ERCOT_API_PASSWORD: ${{ secrets.ERCOT_API_PASSWORD }}
+          ERCOT_PUBLIC_API_SUBSCRIPTION_KEY: ${{ secrets.ERCOT_PUBLIC_API_SUBSCRIPTION_KEY }}
+        run: python -m scripts.refresh_data --out data/live.parquet
+
+      - name: Produce next-day forecast
+        run: python -m scripts.forecast_next_day --data data/live.parquet --out results/live
+
+      - name: Add the forecast to the live-data checkout
+        run: |
+          # The day being forecast, e.g. 2026-10-08, names the archived copy. Keeping
+          # one file per target day is what lets each forecast be scored later against
+          # the prices that were published after it was made.
+          DAY=$(jq -r '.forecast_start[:10]' results/live/forecast_meta.json)
+          mkdir -p live-data/latest live-data/forecasts
+          # Record which version of the code produced this forecast.
+          jq --arg sha "$GITHUB_SHA" '. + {code_commit: $sha}' \
+            results/live/forecast_meta.json > live-data/latest/forecast_meta.json
+          cp results/live/next_day_forecast.csv live-data/latest/next_day_forecast.csv
+          cp live-data/latest/next_day_forecast.csv "live-data/forecasts/$DAY.csv"
+          cp live-data/latest/forecast_meta.json    "live-data/forecasts/$DAY.json"
+
+      - name: Score earlier forecasts
+        # Yesterday's forecast was for today, and today's prices are now published, so
+        # it can be scored. Today's forecast waits for tomorrow's run.
+        run: >
+          python -m scripts.score_forecasts
+          --forecasts live-data/forecasts --data data/live.parquet --out live-data
+
+      - name: Publish to the live-data branch
+        run: |
+          DAY=$(jq -r '.forecast_start[:10]' live-data/latest/forecast_meta.json)
+          cd live-data
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          # --quiet exits non-zero when something is staged; zero means nothing changed.
+          if git diff --cached --quiet; then
+            echo "nothing new to publish"
+            exit 0
+          fi
+          git commit -m "Forecast for $DAY"
+          git push origin live-data

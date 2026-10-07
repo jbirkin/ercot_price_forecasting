@@ -151,6 +151,126 @@ def load_ercot_load(start: str, end: str) -> pd.DataFrame:
     return df[["load"]]
 
 
+def _hour_ending_to_interval_start(
+    operating_day: pd.Series, hour_ending: pd.Series, dst_flag: pd.Series
+) -> pd.DatetimeIndex:
+    """Convert ERCOT's (OperatingDay, HourEnding, DSTFlag) triple to the tz-aware
+    ``US/Central`` timestamp at which each hour *starts*.
+
+    Raw rows look like this (verified against the live API, 2026-10-05):
+
+        OperatingDay  HourEnding  DSTFlag
+        2025-06-10    01:00       False     <- the hour 00:00-01:00
+        2025-06-10    24:00       False     <- the hour 23:00-24:00, same day
+        2025-11-02    02:00       False     <- fall-back: 01:00-02:00, first pass (CDT)
+        2025-11-02    02:00       True      <- fall-back: 01:00-02:00, repeated (CST)
+
+    Spring-forward days simply have no ``03:00`` row (23 rows); fall-back days have
+    the duplicated ``02:00`` (25 rows).
+    """
+    hour = hour_ending.str[:2].astype(int) - 1
+    naive = pd.to_datetime(operating_day) + pd.to_timedelta(hour, unit="h")
+    local = naive.dt.tz_localize("US/Central", ambiguous=~dst_flag)
+
+    return pd.DatetimeIndex(local)
+
+
+def _ercot_public_api():
+    """Return a gridstatus client for ERCOT's Public Data API, failing early and by
+    name if a credential is missing (gridstatus's own error is less direct)."""
+    import os
+
+    from gridstatus.ercot_api.ercot_api import ErcotAPI
+
+    needed = (
+        "ERCOT_API_USERNAME",
+        "ERCOT_API_PASSWORD",
+        "ERCOT_PUBLIC_API_SUBSCRIPTION_KEY",
+    )
+    missing = [name for name in needed if not os.environ.get(name)]
+    if missing:
+        raise RuntimeError(f"missing environment variables: {missing}")
+    return ErcotAPI()
+
+
+def load_ercot_actual_load(start: str, end: str) -> pd.DataFrame:
+    """Fetch ERCOT actual system-wide hourly load for operating days ``start`` through
+    ``end`` INCLUSIVE, from the Public Data API (``np6-345-cd``).
+
+    Unlike `load_ercot_load` (settled, ~25 days behind) this is published the next
+    operating day, which is what a live forecast needs. It runs ~0.56% higher than the
+    settled series (logbook, 2026-10-05), so the two are not interchangeable.
+
+    Needs ERCOT_API_USERNAME, ERCOT_API_PASSWORD and ERCOT_PUBLIC_API_SUBSCRIPTION_KEY
+    in the environment. Returns a DataFrame indexed by tz-aware hourly interval start
+    with a single ``load`` column (MW).
+    """
+    raw = _ercot_public_api().hit_ercot_api(
+        "/np6-345-cd/act_sys_load_by_wzn",
+        operatingDayFrom=str(pd.Timestamp(start).date()),
+        operatingDayTo=str(pd.Timestamp(end).date()),
+        verbose=False,
+    )
+    index = _hour_ending_to_interval_start(
+        raw["OperatingDay"], raw["HourEnding"], raw["DSTFlag"]
+    )
+    df = pd.DataFrame({"load": raw["Total"].to_numpy()}, index=index).sort_index()
+    return df[~df.index.duplicated(keep="first")]
+
+
+def load_ercot_recent_prices(
+    start: str, end: str, location: str = "HB_HOUSTON"
+) -> pd.DataFrame:
+    """Fetch ERCOT day-ahead hourly settlement point prices for `location`, delivery
+    days ``start`` through ``end`` INCLUSIVE, from the Public Data API (``np4-190-cd``).
+
+    Same series as `load_ercot_prices` -- verified identical to the cent across three
+    clock-change weekends (2026-10-06) -- but current to today, where the yearly
+    archive lags ~6 days. Tomorrow's prices appear once the day-ahead market clears,
+    around 13:30 Central.
+
+    Returns a DataFrame indexed by tz-aware hourly interval start with a single
+    ``price`` column ($/MWh).
+    """
+    raw = _ercot_public_api().hit_ercot_api(
+        "/np4-190-cd/dam_stlmnt_pnt_prices",
+        deliveryDateFrom=str(pd.Timestamp(start).date()),
+        deliveryDateTo=str(pd.Timestamp(end).date()),
+        settlementPoint=location,
+        verbose=False,
+    )
+    index = _hour_ending_to_interval_start(
+        raw["DeliveryDate"], raw["HourEnding"], raw["DSTFlag"]
+    )
+    df = pd.DataFrame(
+        {PRICE_COL: raw["SettlementPointPrice"].to_numpy()}, index=index
+    ).sort_index()
+    return df[~df.index.duplicated(keep="first")]
+
+
+def lag_columns(df: pd.DataFrame, cols: list[str], hours: int = 24) -> pd.DataFrame:
+    """Return a copy of `df` in which each column in `cols` holds the value from
+    `hours` earlier; every other column, and the index, is unchanged.
+
+    The live job runs on the morning of day D, when day D's prices are all published
+    but its load and temperature are not. Lagging those columns by 24 hours means every
+    row pairs a price with exogenous values that were already known, so the model
+    trains and predicts on the same footing.
+
+        before                        after lag_columns(df, ["load"], hours=24)
+        ts            price  load     ts            price  load
+        Mon 00:00     30     50000    Mon 00:00     30     NaN
+        Tue 00:00     35     52000    Tue 00:00     35     50000
+        Wed 00:00     33     51000    Wed 00:00     33     52000
+
+    The lag is by elapsed time, not by row count: if an hour is missing from the
+    index, the rows after it must still receive the value from exactly `hours` before.
+    """
+    df = df.copy()
+    df[cols] = df[cols].shift(freq=pd.Timedelta(hours=hours)).reindex(df.index)
+    return df
+
+
 def _open_meteo_hourly(
     host: str, variable: str, start: str, end: str, location: str = "houston"
 ) -> pd.Series:

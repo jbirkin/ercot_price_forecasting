@@ -59,7 +59,7 @@ def plot_panel(ax, data, decay_pred, title):
 
 def main() -> None:
     outdir = Path("results")
-    scratch = Path("/tmp/claude-1000/-home-jack-Documents-career/5eee78c0-d81a-4afa-a7f2-56c6fd178b43/scratchpad")
+    scratch = Path("results/scratch")  # written by scripts/spike_weight_quick_test.py
     pred38_decay = np.load(scratch / "pred38_decay.npy")
     pred156_decay = np.load(scratch / "pred156_decay.npy")
 

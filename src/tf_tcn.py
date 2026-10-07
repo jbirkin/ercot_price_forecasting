@@ -127,8 +127,16 @@ class TFTemporalCNNForecaster:
         import tensorflow as tf
         from tensorflow import keras
 
-        tf.random.set_seed(self.seed)
-        np.random.seed(self.seed)
+        # tf.random.set_seed alone is NOT sufficient for reproducibility on CPU, unlike
+        # torch.manual_seed. It seeds the graph-level RNG but leaves op-level
+        # nondeterminism in place: multithreaded float reductions accumulate in
+        # whatever order threads happen to finish, and floating-point addition is not
+        # associative. On 2026-09-15 a re-run of an identical configuration produced a
+        # different model -- MAE 14.159 -> 13.973, capture 0.398 -> 0.345, and fit time
+        # roughly halved because early stopping fired at a different epoch. Every other
+        # model in the project reproduced bit-for-bit.
+        tf.keras.utils.set_random_seed(self.seed)  # seeds python, numpy and tf together
+        tf.config.experimental.enable_op_determinism()
 
         horizon = getattr(self, "_horizon", 24)
         prep = prepare_training_arrays(

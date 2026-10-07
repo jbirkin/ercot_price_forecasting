@@ -1,13 +1,9 @@
 # Project context for Claude Code
 
-This is a **time-series electricity-price forecasting** portfolio project. Goal: a
-concrete, resume-grade forecasting project demonstrating scikit-learn + PyTorch +
-TensorFlow, walk-forward backtesting, and an energy-market economic evaluation.
-
-It exists to fill a real gap: the owner (an AI Engineer / ex-physicist) has deep
-statistical/ML rigor but **no prior time-series *forecasting* project**. This repo is
-that project. Keep everything honest and defensible in an interview — no overstated
-claims, report results that actually hold.
+This is a **time-series electricity-price forecasting** project: scikit-learn, PyTorch
+and TensorFlow models compared under one walk-forward backtest, with an energy-market
+economic evaluation. Keep everything honest and defensible: no overstated claims, and
+report only results that actually hold.
 
 ## What this models
 
@@ -18,9 +14,17 @@ claims, report results that actually hold.
 
 ## Current phase
 
-**Phase 1**: data pipeline + seasonal-naive baselines + walk-forward backtest + metrics.
-The harness already runs on synthetic data (`python -m scripts.run_backtest`). See the
-status checklist in `README.md` for what's next.
+**Phases 1-4 are complete** (data pipeline, baselines, gradient boosting, LSTM and
+temporal CNN, real ERCOT data, miss analysis). **Phase 5 is in progress**: the
+dashboard's Backtest tab is built (`scripts/dashboard.py`); the live pipeline has its
+fetchers and a next-day forecast script, and still needs a data-refresh script, the
+Live Forecast tab and deployment. `README.md` has the status checklist and headline
+results; `logbook/README.md` has every experiment and the open questions.
+
+`master` holds the published pipeline. The `future-covariates` branch (known-ahead
+inputs for the LSTM) is checked out separately as a git worktree at
+`~/Projects/ercot-fc-worktree`, so both branches can be used at once. Do not switch
+branches in either folder while a backtest is running from it.
 
 ## Working agreements
 
@@ -32,13 +36,33 @@ status checklist in `README.md` for what's next.
 - **gridstatus APIs drift** — verify endpoint signatures against the installed version
   before trusting `src/data.py`'s real-data path. The synthetic generator is the safe
   default for developing the harness.
+- **Two ERCOT sources.** The yearly archives (`load_ercot_prices`, `load_ercot_load`)
+  lag by days to weeks and feed the backtest. ERCOT's Public Data API
+  (`load_ercot_recent_prices`, `load_ercot_actual_load`) is current and feeds the live
+  job. API prices equal the archive exactly; API load runs about 0.56% above settled
+  load, so do not mix the two load sources in one file.
+- **Credentials.** The Public Data API needs `ERCOT_API_USERNAME`, `ERCOT_API_PASSWORD`
+  and `ERCOT_PUBLIC_API_SUBSCRIPTION_KEY`. Locally they live in `.env` (gitignored;
+  load with `set -a && source .env && set +a`); for GitHub Actions they are repository
+  secrets. Never print their values or commit them.
 - **Honest comparisons.** If gradient boosting beats the LSTM, say so and explain why.
 
 ## Conventions
 
-- Python 3.12, std `venv` at `.venv/`.
+- Python 3.12, std `venv` at `.venv/`. There is no bare `python` on the PATH: run
+  things as `.venv/bin/python -m pytest tests/ -q`, `.venv/bin/python -m scripts.<name>`.
+  The worktree's `.venv` is a symlink to this one.
 - `pandas` DataFrames indexed by tz-aware hourly `DatetimeIndex`; price column = `price`.
 - A "forecaster" implements the `Forecaster` protocol in `src/backtest.py`:
-  `.fit(history: pd.DataFrame)` then `.predict(horizon: int) -> np.ndarray`.
-- Heavy deps (torch, tensorflow) are commented in `requirements.txt`; install when you
-  reach Phase 3 to keep the base env light.
+  `.fit(history: pd.DataFrame)` then `.predict(horizon: int) -> np.ndarray`. On
+  `future-covariates`, `predict` also accepts an optional `known_future` frame.
+- Backtest runs write to `results/experiments/<name>/` via `--out`; a full LSTM run is
+  about 25-40 minutes on this laptop.
+
+## Response style
+
+- No restating my instructions
+- No "about to do" summaries
+- No filler or reasoning narration unless I ask
+- Straight to the answer
+- Use simple visuals where suitable

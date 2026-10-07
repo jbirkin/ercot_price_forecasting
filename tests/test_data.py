@@ -83,3 +83,118 @@ def test_tz_correct(monkeypatch):
     )
 
     assert weather.index.tz == prices.index.tz
+
+
+# --- ERCOT Public API: HourEnding -> interval start ------------------------------
+# Inputs mirror the raw API rows exactly (strings for day and hour, bool flag).
+
+
+def _ercot_day(day: str, hours: list[str], repeated: set[int] = frozenset()):
+    """Build the three raw columns for one operating day. `repeated` holds the
+    positions whose DSTFlag is True."""
+    n = len(hours)
+    return (
+        pd.Series([day] * n),
+        pd.Series(hours),
+        pd.Series([i in repeated for i in range(n)]),
+    )
+
+
+def _normal_hours() -> list[str]:
+    return [f"{h:02d}:00" for h in range(1, 25)]
+
+
+def test_hour_ending_is_shifted_back_to_interval_start():
+    from src.data import _hour_ending_to_interval_start
+
+    idx = _hour_ending_to_interval_start(*_ercot_day("2025-06-10", _normal_hours()))
+    assert len(idx) == 24
+    assert idx[0] == pd.Timestamp("2025-06-10 00:00", tz="US/Central")
+    # "24:00" is the last hour of the SAME day, not the first hour of the next.
+    assert idx[-1] == pd.Timestamp("2025-06-10 23:00", tz="US/Central")
+    assert str(idx.tz) == "US/Central"
+
+
+def test_fall_back_day_yields_25_distinct_consecutive_hours():
+    from src.data import _hour_ending_to_interval_start
+
+    hours = _normal_hours()
+    hours.insert(2, "02:00")  # 01:00, 02:00, 02:00, 03:00, ...
+    idx = _hour_ending_to_interval_start(*_ercot_day("2025-11-02", hours, repeated={2}))
+    assert len(idx) == 25 and idx.is_unique
+    # In UTC there is no ambiguity, so every step must be exactly one hour.
+    assert (idx.tz_convert("UTC").to_series().diff().dropna() == pd.Timedelta("1h")).all()
+    # First pass through 01:00 is daylight time (UTC-5); the flagged repeat is standard.
+    assert idx[1].utcoffset() == pd.Timedelta(hours=-5)
+    assert idx[2].utcoffset() == pd.Timedelta(hours=-6)
+
+
+def test_spring_forward_day_yields_23_consecutive_hours():
+    from src.data import _hour_ending_to_interval_start
+
+    hours = [h for h in _normal_hours() if h != "03:00"]
+    idx = _hour_ending_to_interval_start(*_ercot_day("2025-03-09", hours))
+    assert len(idx) == 23
+    assert (idx.tz_convert("UTC").to_series().diff().dropna() == pd.Timedelta("1h")).all()
+
+
+def test_recent_prices_are_indexed_by_interval_start_in_time_order(monkeypatch):
+    """The API returns rows in no guaranteed order; the fetcher must hand back a
+    sorted, de-duplicated hourly series under the project's price column."""
+    import src.data
+    from src.data import load_ercot_recent_prices
+
+    raw = pd.DataFrame(
+        {
+            "DeliveryDate": ["2025-06-10"] * 3,
+            "HourEnding": ["24:00", "01:00", "02:00"],  # deliberately out of order
+            "SettlementPoint": ["HB_HOUSTON"] * 3,
+            "SettlementPointPrice": [34.51, 38.91, 32.91],
+            "DSTFlag": [False, False, False],
+        }
+    )
+    client = MagicMock()
+    client.hit_ercot_api.return_value = raw
+    monkeypatch.setattr(src.data, "_ercot_public_api", lambda: client)
+
+    df = load_ercot_recent_prices("2025-06-10", "2025-06-10")
+
+    assert list(df.columns) == ["price"]
+    assert df.index.is_monotonic_increasing and df.index.is_unique
+    assert df.index[0] == pd.Timestamp("2025-06-10 00:00", tz="US/Central")
+    assert df["price"].tolist() == [38.91, 32.91, 34.51]
+    # The hub filter must reach the API, or every settlement point comes back.
+    assert client.hit_ercot_api.call_args.kwargs["settlementPoint"] == "HB_HOUSTON"
+
+
+# --- lag_columns: what the live job knows on the morning of day D ----------------
+
+
+def test_lag_columns_moves_only_the_named_columns_by_elapsed_time():
+    from src.data import lag_columns
+
+    idx = pd.date_range("2025-06-10", periods=72, freq="h", tz="US/Central")
+    df = pd.DataFrame({"price": range(72), "load": range(100, 172)}, index=idx)
+
+    out = lag_columns(df, ["load"], hours=24)
+
+    assert out.index.equals(df.index)
+    assert out["price"].tolist() == df["price"].tolist()      # untouched
+    assert out["load"].iloc[:24].isna().all()                 # nothing to lag from
+    assert out["load"].iloc[24:].tolist() == df["load"].iloc[:48].tolist()
+    assert df["load"].notna().all()                           # input not modified
+
+
+def test_lag_columns_is_by_time_not_by_row_when_an_hour_is_missing():
+    from src.data import lag_columns
+
+    idx = pd.date_range("2025-06-10", periods=72, freq="h", tz="US/Central")
+    df = pd.DataFrame({"price": 1.0, "load": range(100, 172)}, index=idx)
+    gappy = df.drop(idx[5])                                   # one hour never arrived
+
+    out = lag_columns(gappy, ["load"], hours=24)
+
+    # Hour 30 must get hour 6's load (24h earlier), not the row 24 positions back.
+    assert out.loc[idx[30], "load"] == df.loc[idx[6], "load"]
+    # Hour 29's source (hour 5) is the missing one, so it has no value to take.
+    assert pd.isna(out.loc[idx[29], "load"])

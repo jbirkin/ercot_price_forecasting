@@ -3,8 +3,6 @@
 *Worked through on real data: the first 90 days of `data/ercot.parquet`
 (8 Jan – 31 Mar 2024). Every figure below is reproducible; the script is at the end.*
 
-Companion artifact: <https://claude.ai/code/artifact/d6b648f5-0c52-4551-aa4e-02523160985c>
-
 ---
 
 ## 1. Start with one number

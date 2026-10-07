@@ -24,6 +24,7 @@ import plotly.graph_objects as go
 from dash import Dash, Input, Output, dcc, html
 
 from scripts.analyze_misses import error_by_hour, timing_of_spike_misses
+from scripts.dashboard_live import live_tab, load_live, register_live_callbacks
 from src.metrics import dispatch_backtest
 
 RESULTS = Path("results")
@@ -41,29 +42,29 @@ METRICS = [
     ("dispatch_capture_ratio", "Capture Ratio"),
 ]
 
-BG = "#f5f6f8"
-CARD_BG = "#ffffff"
-BORDER = "#dfe1e6"
-TEXT = "#16181d"
-MUTED = "#6b7280"
-# Chart series colours come from a validated categorical palette (CVD delta-E 24.7
-# between the two, well clear of the >=8 target). The UI accent is the same blue so
-# the chrome and the marks agree.
-SERIES_1 = "#2a78d6"
-SERIES_2 = "#eb6834"
-DE_EMPHASIS = "#b5b4ab"
-ACCENT = SERIES_1
-ACCENT_TINT = "#e8f0fb"
-GRID = "#eceef1"
-FONT = "'IBM Plex Sans', system-ui, -apple-system, sans-serif"
-MONO = "'IBM Plex Mono', ui-monospace, Menlo, monospace"
-
-CARD = {
-    "background": CARD_BG,
-    "border": f"1px solid {BORDER}",
-    "borderRadius": "6px",
-    "padding": "24px",
-}
+from scripts.dashboard_style import (  # noqa: E402  (kept beside the constants it replaced)
+    ACCENT,
+    ACCENT_TINT,
+    BG,
+    BORDER,
+    CARD,
+    CARD_BG,
+    DE_EMPHASIS,
+    FONT,
+    GRID,
+    HAIRLINE,
+    INDEX_TEMPLATE,
+    MONO,
+    MUTED,
+    NOTE_BORDER,
+    NOTE_TEXT,
+    SERIES_1,
+    SERIES_2,
+    SERIES_3,
+    TEXT,
+    WARN_TEXT,
+    WINNER_ROW,
+)
 
 
 def load_leaderboard() -> pd.DataFrame:
@@ -96,7 +97,7 @@ def best_model_per_metric(df: pd.DataFrame) -> dict[str, str]:
 def _cell(value: str, *, mono: bool = False, bold: bool = False, badge: bool = False):
     style = {
         "padding": "10px 12px 10px 0",
-        "borderBottom": "1px solid #f0f1f3",
+        "borderBottom": f"1px solid {GRID}",
         "fontSize": "14px",
         "fontFamily": MONO if mono else FONT,
         "fontWeight": "600" if bold else "400",
@@ -132,7 +133,7 @@ def leaderboard_table(df: pd.DataFrame) -> html.Table:
         "textTransform": "uppercase",
         "letterSpacing": "0.04em",
         "padding": "0 12px 10px 0",
-        "borderBottom": f"1px solid #e5e7eb",
+        "borderBottom": f"1px solid {HAIRLINE}",
     }
     head = html.Thead(
         html.Tr(
@@ -158,7 +159,7 @@ def leaderboard_table(df: pd.DataFrame) -> html.Table:
                     badge=winners.get(col) == model,
                 )
             )
-        style = {"background": "#fbfcfe"} if is_winner_row else {}
+        style = {"background": WINNER_ROW} if is_winner_row else {}
         rows.append(html.Tr(cells, style=style))
 
     return html.Table(
@@ -496,8 +497,8 @@ EXOG_VARIANTS = {
 # Slots 1-3 of the validated categorical palette. The legend is not optional: the
 # aqua sits at 2.74:1 against the page surface, and a contrast that low obligates
 # visible labels rather than relying on colour alone.
-EXOG_COLOURS = {"price only": SERIES_1, "+ load": SERIES_2, "+ load & temp": "#1baf7a"}
-ACTUAL_COLOUR = "#16181d"
+EXOG_COLOURS = {"price only": SERIES_1, "+ load": SERIES_2, "+ load & temp": SERIES_3}
+ACTUAL_COLOUR = TEXT
 
 
 def load_exog_variants() -> dict[str, pd.DataFrame]:
@@ -600,7 +601,7 @@ def exog_comparison_card(variants: dict[str, pd.DataFrame]) -> html.Div:
                         "Opens on the day the extra inputs helped most, out of 640: a "
                         "best case, not a typical one. Over the whole backtest they "
                         "buy about 3.7% on MAE.",
-                        style={"color": "#8a6d3b"},
+                        style={"color": WARN_TEXT},
                     ),
                 ],
                 style={"fontSize": "13px", "color": MUTED, "marginBottom": "16px"},
@@ -646,12 +647,12 @@ def backtest_tab(variants: dict[str, pd.DataFrame]) -> html.Div:
         ],
         style={
             "background": ACCENT_TINT,
-            "border": "1px solid #dbe3f7",
+            "border": f"1px solid {NOTE_BORDER}",
             "borderRadius": "6px",
             "padding": "14px 18px",
             "fontSize": "13px",
             "lineHeight": "1.5",
-            "color": "#3c4453",
+            "color": NOTE_TEXT,
         },
     )
 
@@ -685,19 +686,15 @@ def backtest_tab(variants: dict[str, pd.DataFrame]) -> html.Div:
             "flexDirection": "column",
             "gap": "24px",
             "padding": "32px",
+            "maxWidth": "1800px",
+            "margin": "0 auto",
         },
-    )
-
-
-def live_tab() -> html.Div:
-    return html.Div(
-        "Live forecast tab — not built yet; needs the scheduled weekly job first.",
-        style={"padding": "32px", "color": MUTED, "fontSize": "14px"},
     )
 
 
 def build_app() -> Dash:
     app = Dash(__name__, title="ERCOT Forecast")
+    app.index_string = INDEX_TEMPLATE
     # Loaded once here, closed over by the callback below. The alternative -- reading
     # the parquets inside the callback -- would re-read ~1MB three times on every
     # date change, for data that never changes while the process is alive.
@@ -706,6 +703,9 @@ def build_app() -> Dash:
     @app.callback(Output("exog-chart", "figure"), Input("exog-date", "date"))
     def _redraw_exog(date):  # noqa: ANN001  (Dash passes the picker's ISO string)
         return exog_comparison_figure(variants, date)
+
+    live = load_live()
+    register_live_callbacks(app, live)
 
     app.layout = html.Div(
         [
@@ -721,7 +721,7 @@ def build_app() -> Dash:
                 style={
                     "height": "64px",
                     "background": CARD_BG,
-                    "borderBottom": "1px solid #e5e7eb",
+                    "borderBottom": f"1px solid {HAIRLINE}",
                     "display": "flex",
                     "alignItems": "center",
                     "padding": "0 32px",
@@ -729,14 +729,28 @@ def build_app() -> Dash:
             ),
             dcc.Tabs(
                 value="backtest",
+                # Without this the unselected tab keeps Dash's own tint, which reads
+                # as the active one on a dark page.
+                colors={"border": HAIRLINE, "primary": ACCENT, "background": BG},
                 children=[
-                    dcc.Tab(label="Live Forecast", value="live", children=live_tab()),
+                    dcc.Tab(
+                        label="Live Forecast", value="live", children=live_tab(live)
+                    ),
                     dcc.Tab(
                         label="Backtest & Diagnosis",
                         value="backtest",
                         children=backtest_tab(variants),
                     ),
                 ],
+            ),
+            html.Div(
+                [
+                    "Price and load data: ERCOT. ",
+                    html.A("Weather data by Open-Meteo.com", href="https://open-meteo.com/",
+                           target="_blank", style={"color": MUTED}),
+                    " (CC BY 4.0).",
+                ],
+                style={"padding": "0 32px 32px", "fontSize": "12px", "color": MUTED},
             ),
         ],
         style={

@@ -23,6 +23,16 @@ these notes say why it is that shape, what was tried, and what is still untested
 
 ## Open questions
 
+- **The backtest may give exogenous inputs a later cutoff than a trader would have.**
+  `walk_forward` forecasts day D+1 from history through the last hour of day D, for
+  every column. Under ERCOT's Nodal Protocols (Section 4, checked 2026-10-07 via NPRR
+  903 and related revision documents on ercot.com), day-ahead submissions for D+1 close
+  at 10:00 on day D, when clearing starts, and results including settlement point
+  prices are posted as soon as practicable and no later than 13:30. Day D's *prices* are known by then, having cleared on D-1. Day D's actual load
+  and temperature after about 10:00 are not. Runs using `--exog load temp_c` therefore
+  see roughly 14 hours of exogenous history that would not exist at bid time;
+  price-only runs are unaffected. Size of the effect is unmeasured. It also decides how
+  the live data file should treat its ragged end (2026-10-06 entry below).
 - **Forward-looking inputs that actually move day-ahead prices are untried.** The
   temperature forecast gave no measurable benefit (2026-10-07 entry below), and
   temperature is a weak stand-in for what changes price from one day to the next:
@@ -54,11 +64,12 @@ these notes say why it is that shape, what was tried, and what is still untested
   not more information), or the extra months dilute recent signal with
   less-representative older grid conditions. Would need an epoch sweep at
   `train_days=180` (does more training time close the gap?) to tell them apart.
-- **`tf_tcn` is not reproducible under re-run** (2026-09-15 entry below). `src/tf_tcn.py`
-  seeds TF and numpy but not op determinism, so every run trains a different model. Fixing
-  it (`tf.config.experimental.enable_op_determinism()` plus constrained threading) is
-  untried, and would pin future runs without recovering any past number. Unknown how wide
-  the run-to-run spread is.
+- **The published `tf_tcn` row predates the determinism fix** (2026-09-15 entry below).
+  `src/tf_tcn.py` now calls `tf.keras.utils.set_random_seed` and
+  `enable_op_determinism()`, and predictions agree to 8 decimal places across separate
+  process invocations (commit 0d98fed). That pins future runs without recovering any
+  past number: the README row is still one draw from the nondeterministic code and has
+  not been regenerated. How wide the run-to-run spread was is unknown.
 - **`results/` is a shared mutable output directory** — `--out` defaults to it, so any run
   overwrites the previous run's predictions, and they are gitignored so nothing is
   recoverable. This has now caused one real data-consistency incident. The
@@ -218,6 +229,52 @@ calendar available and its spike detection is unharmed.
 is the first 438 hours (to 2024-01-19 06:00), which lies inside the first training
 windows and before the first forecast day (2024-03-31), so no scored horizon uses a
 filled value.
+## 2026-10-06 — day-ahead prices from the Public Data API match the archive exactly
+
+**Why this ran.** `load_ercot_prices` reads gridstatus's yearly DAM archive, which lags
+about six days. The weekly forecast job needs prices up to the forecast origin, so the
+question was whether the Public Data API serves the same series or merely a similar one
+(as turned out to be the case for load, 2026-10-05 entry below).
+
+**What was added.** Two fetchers in `src/data.py`: `load_ercot_recent_prices`
+(`/np4-190-cd/dam_stlmnt_pnt_prices`, filtered by `settlementPoint`) and
+`load_ercot_actual_load` (`/np6-345-cd/act_sys_load_by_wzn`). Both endpoints label rows
+by day, `HourEnding` and `DSTFlag`, so one helper, `_hour_ending_to_interval_start`,
+converts either to tz-aware interval starts.
+
+**Result: it is the same series.** API rows for `HB_HOUSTON`, converted with that
+helper and inner-joined to the cached archive prices in `data/ercot.parquet`:
+
+| delivery days | API rows | matched | max abs difference |
+|---|---|---|---|
+| 2025-11-01..03 (fall-back) | 73 | 73 | 0.0 |
+| 2025-03-08..10 (spring-forward) | 71 | 71 | 0.0 |
+| 2024-11-02..04 (fall-back) | 73 | 73 | 0.0 |
+
+To reproduce: `load_ercot_recent_prices(a, b)` joined to
+`pd.read_parquet("data/ercot.parquet")["price"]` on the index, for each range above.
+So unlike load, switching the live job to the API introduces no source caveat for price.
+
+**This also settles which fall-back row is which.** The unflagged `02:00` row is the
+first pass through 01:00 (CDT, UTC-5); the row with `DSTFlag=True` is the repeat (CST,
+UTC-6). On 2025-11-02 the two prices are 45.35 and 46.86, and they match the archive
+only in that order. The load data could not show this, because the two load sources
+differ by hundreds of MW in every hour. Note the meaning is inverted relative to pandas:
+`tz_localize(ambiguous=...)` takes True to mean daylight time, so the helper passes
+`~dst_flag`.
+
+**The API does not return rows in time order.** On 2025-11-02 the flagged row came back
+ahead of the unflagged one. Both fetchers sort by the converted index, and
+`tests/test_data.py` feeds the price fetcher out-of-order rows to hold that in place.
+
+**Publication timing, as observed at 10:53 Central on 2026-10-06.** Prices were
+available through delivery day 2026-10-06 and absent for 2026-10-07. Actual load was
+available through 2026-10-05. Open-Meteo's archive temperature was available through
+2026-10-06 00:00. The three inputs therefore end at different times on any given
+morning; see the first open question above.
+
+**Not yet built:** the script that stitches the three series into the live job's data
+file. The workflow's refresh step is still a stub.
 
 ## 2026-10-05 — ERCOT's Public Data API closes the load-source question, and measures a 0.56% gap
 

@@ -16,3 +16,12 @@ outputs/
 !data/ercot_2024_2025_fc.parquet
 *.csv
 !sample_*.csv
+
+# Credentials. Never commit: a private repo can be made public later, and
+# secrets in git history survive that change.
+.env
+.env.*
+
+# Local checkout of the live-data branch (a git worktree), read by the dashboard.
+/live-data/
+/results/scratch/

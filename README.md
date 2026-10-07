@@ -58,8 +58,8 @@ this table is the headline snapshot (`results/model_comparison.csv`).
 | **seasonal-naive 24h** | **11.55** | 49.88 | 0.458 | **0.803** | 0% (reference) | 0.1s |
 | seasonal-naive 168h | 14.51 | 53.38 | 0.296 | 0.793 | −25.7% | 0.1s |
 | ridge | 13.15 | 41.17 | 0.358 | 0.839 | −13.9% | 4s |
-| gradient boosting | 12.79 | 43.00 | 0.469 | 0.732 | −10.7% | 583s |
-| PyTorch LSTM | 12.59 | **39.45** | 0.246 | 0.718 | −9.0% | 2027s |
+| gradient boosting | 12.79 | 43.00 | 0.469 | 0.732 | −10.7% | 598s |
+| PyTorch LSTM | 12.59 | **39.45** | 0.246 | 0.718 | −9.0% | 1823s |
 | TF temporal CNN | 13.97 | 41.85 | 0.126 | 0.345 | −21.0% | 3081s |
 
 *Skill vs naive = MAE improvement over the better seasonal-naive baseline. Capture
@@ -67,9 +67,10 @@ ratio = battery dispatch revenue realised from the forecast, as a fraction of a
 perfect-foresight oracle.*
 
 *Reproducibility caveat: re-running this backtest reproduces five of these six rows
-bit-for-bit. The TF temporal CNN does not — `tf.random.set_seed` is not sufficient for
-determinism on CPU, so its row is one draw rather than a fixed property of the
-architecture (2026-09-15 logbook entry).*
+bit-for-bit. The TF temporal CNN row does not: it was produced before `src/tf_tcn.py`
+enabled op-level determinism, so it is one draw rather than a fixed property of the
+architecture (2026-09-15 logbook entry). The code is now deterministic across runs, but
+this row has not been regenerated since.*
 
 ### What actually happened
 
@@ -107,8 +108,8 @@ Averages hide everything that matters in this market. For the LSTM:
   spike predicted within ±3 hours**, only 18% were near misses. MSE training gives the
   model no reason to react early to a spike it has never been shown a comparable
   precedent for.
-- **61% of total error sits in the evening peak, hours 16:00–21:00** — hour 19 alone
-  carries 13%. This is ERCOT's real duck-curve pattern (solar drops off, demand is
+- **48% of total error sits in the six evening-peak hours, 16:00–21:00** (a quarter of
+  the day) — hour 19 alone carries 13%. This is ERCOT's real duck-curve pattern (solar drops off, demand is
   still high); the synthetic generator used earlier in the project did not reproduce it.
 - **Peaks are systematically under-predicted.** On the worst day (2024-05-08) the
   actual peak hit $2,215.08/MWh against a forecast of $70.97 — an underprediction of
@@ -127,7 +128,18 @@ Averages hide everything that matters in this market. For the LSTM:
 - [x] Phase 2 — scikit-learn gradient boosting + ridge + feature engineering
 - [x] Phase 3 — PyTorch LSTM + TensorFlow dilated temporal CNN
 - [x] Phase 4 — real ERCOT data pull + forecast-miss writeup
-- [ ] Phase 5 — Plotly Dash dashboard
+- [ ] Phase 5 — Plotly Dash dashboard and live forecast (both tabs built and the daily
+      forecast job running since 2026-10-07; public deployment pending)
+
+### Live forecast
+
+A GitHub Actions job (`.github/workflows/daily_forecast.yml`) runs every morning at
+12:00 UTC, hours before ERCOT's day-ahead market for the next day closes at 10:00
+Central. It refreshes prices, load and temperature from current sources, retrains
+seasonal-naive, ridge, gradient boosting and the LSTM on the last 90 days, forecasts
+tomorrow's 24 hourly prices, and scores earlier forecasts once their real prices have
+published. Results go to the `live-data` branch, which the dashboard's Live Forecast
+tab reads. Each forecast is written before the prices it predicts exist.
 
 All six forecasters run under one harness and are compared on identical folds:
 
@@ -148,6 +160,30 @@ python -m scripts.run_backtest          # synthetic data, baselines
 Real ERCOT data is pulled via `gridstatus` and cached locally
 (`python -m scripts.pull_data`, see `src/data.py`); the Results table above and the
 `logbook/` are all real-data runs.
+
+## Data sources
+
+- **Prices and load:** ERCOT (Electric Reliability Council of Texas) public market data,
+  fetched through [`gridstatus`](https://github.com/gridstatus/gridstatus) and ERCOT's
+  Public Data API. ERCOT does not guarantee the accuracy of analyses built on its data,
+  and nothing here is endorsed by ERCOT.
+- **Temperature:** [Weather data by Open-Meteo.com](https://open-meteo.com/), licensed
+  under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The values are used
+  as published for one Houston grid point; where the day-ahead forecast archive has
+  gaps, they are filled with observed temperature (see the logbook).
+
+## How this was built
+
+This project was built in collaboration with Claude, Anthropic's AI coding assistant,
+used as a pair programmer and tutor. The questions asked, the experiments chosen and the
+conclusions drawn are mine. The assistant wrote much of the scaffolding; I wrote and
+tested selected functions myself as a way of learning the methods, and reviewed the
+rest. Commits made this way carry a `Co-Authored-By` line.
+
+## Licence
+
+Code is released under the MIT licence (see `LICENSE`). The data belongs to its
+sources and is covered by their terms, above.
 
 ## Setup
 
@@ -176,10 +212,19 @@ scripts/
   run_backtest.py # CLI: baselines only
   run_models.py   # CLI: all six models, one comparison table
   plot_results.py # CLI: figures from a saved run
+  refresh_data.py      # CLI: build the live job's data file from current sources
+  forecast_next_day.py # CLI: fit on recent history, predict the next 24h (live job)
+  score_forecasts.py   # CLI: score past live forecasts once their prices publish
+  dashboard.py         # Plotly Dash app: Backtest tab and app wiring
+  dashboard_live.py    # the Live Forecast tab
+  dashboard_style.py   # light and dark palettes (DASHBOARD_THEME)
 tests/
   test_no_leakage.py  # 14 tests asserting only whitelisted data reaches a forecast
   test_losses.py      # 4 tests locking in weighted_mse_loss's spike-weighting behaviour
-  test_data.py        # 3 tests locking in load_weather's DST/timezone handling
+  test_data.py        # 9 tests: load_weather DST/timezone handling, ERCOT's
+                      # HourEnding/DSTFlag conversion, and lag_columns
+  test_metrics.py     # 2 tests for score_day (per-day error and battery revenue)
+  test_dashboard_live.py  # 2 tests for the Live Forecast tab's track record
 ```
 
 ## How leakage is prevented

@@ -22,7 +22,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-SCRATCH = Path("/tmp/claude-1000/-home-jack-Documents-career/5eee78c0-d81a-4afa-a7f2-56c6fd178b43/scratchpad")
+SCRATCH = Path("results/scratch")  # written by scripts/spike_weight_quick_test.py
 
 ACTUAL_COLOR = "#1a1a19"
 BASELINE_COLOR = "#eb6834"
