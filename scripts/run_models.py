@@ -113,6 +113,7 @@ def build_factory(name: str, args) -> tuple:
     exog = tuple(args.exog)
     exog_note = f", exog={exog}" if exog else ""
     spike_note = f", spike_alpha={args.spike_alpha}" if args.spike_alpha else ""
+    seed_note = f", seed={args.seed}" if args.seed else ""
     if name == "torch_lstm":
         from src.torch_lstm import TorchLSTMForecaster
 
@@ -125,11 +126,12 @@ def build_factory(name: str, args) -> tuple:
                     verbose=args.verbose,
                     exog=exog,
                     spike_alpha=args.spike_alpha,
+                    seed=args.seed,
                 ),
                 refit_every=args.refit_every,
                 horizon=horizon,
             ),
-            f"refit every {args.refit_every} origins{exog_note}{spike_note}",
+            f"refit every {args.refit_every} origins{exog_note}{spike_note}{seed_note}",
         )
     if name == "tf_tcn":
         from src.tf_tcn import TFTemporalCNNForecaster
@@ -168,6 +170,8 @@ def main() -> None:
                     help="extra past-value columns to feed the DL models, e.g. --exog load")
     ap.add_argument("--spike-alpha", type=float, default=0.0,
                     help="torch_lstm only: weight for spike-weighted MSE (see src/torch_lstm.py)")
+    ap.add_argument("--seed", type=int, default=0,
+                    help="torch_lstm only: RNG seed, for measuring run-to-run spread")
     ap.add_argument("--periods", type=int, default=24 * 365,
                     help="hours of synthetic data to generate")
     ap.add_argument("--quick", action="store_true",
@@ -273,6 +277,7 @@ def main() -> None:
         "lookback": args.lookback,
         "refit_every": args.refit_every,
         "epochs": args.epochs,
+        "seed": args.seed,
         "n_folds": int(n_folds),
         "models": list(predictions.keys()),
     }
