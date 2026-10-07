@@ -7,16 +7,16 @@
 # in full; its load and temperature are not, which is why scripts/refresh_data.py lags
 # those two columns by 24 hours.
 #
-# The schedule trigger stays commented out until a manual run has succeeded.
+# Scheduled runs were switched on 2026-10-07, after two manual runs succeeded.
 name: daily-forecast
 
 on:
-  workflow_dispatch:        # manual trigger
-  # schedule:
-  #   # 12:00 UTC = 07:00 Central in summer, 06:00 in winter. GitHub cron is ALWAYS UTC
-  #   # and does not observe DST. Either way it is hours before the 10:00 close, which
-  #   # matters because scheduled runs can start late when GitHub is busy.
-  #   - cron: "0 12 * * *"
+  workflow_dispatch:        # manual trigger, for testing a change
+  schedule:
+    # 12:00 UTC = 07:00 Central in summer, 06:00 in winter. GitHub cron is ALWAYS UTC
+    # and does not observe DST. Either way it is hours before the 10:00 close, which
+    # matters because scheduled runs can start late when GitHub is busy.
+    - cron: "0 12 * * *"
 
 permissions:
   contents: write           # the job pushes its results to the live-data branch
