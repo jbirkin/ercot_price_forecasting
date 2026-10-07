@@ -165,3 +165,36 @@ def test_recent_prices_are_indexed_by_interval_start_in_time_order(monkeypatch):
     assert df["price"].tolist() == [38.91, 32.91, 34.51]
     # The hub filter must reach the API, or every settlement point comes back.
     assert client.hit_ercot_api.call_args.kwargs["settlementPoint"] == "HB_HOUSTON"
+
+
+# --- lag_columns: what the live job knows on the morning of day D ----------------
+
+
+def test_lag_columns_moves_only_the_named_columns_by_elapsed_time():
+    from src.data import lag_columns
+
+    idx = pd.date_range("2025-06-10", periods=72, freq="h", tz="US/Central")
+    df = pd.DataFrame({"price": range(72), "load": range(100, 172)}, index=idx)
+
+    out = lag_columns(df, ["load"], hours=24)
+
+    assert out.index.equals(df.index)
+    assert out["price"].tolist() == df["price"].tolist()      # untouched
+    assert out["load"].iloc[:24].isna().all()                 # nothing to lag from
+    assert out["load"].iloc[24:].tolist() == df["load"].iloc[:48].tolist()
+    assert df["load"].notna().all()                           # input not modified
+
+
+def test_lag_columns_is_by_time_not_by_row_when_an_hour_is_missing():
+    from src.data import lag_columns
+
+    idx = pd.date_range("2025-06-10", periods=72, freq="h", tz="US/Central")
+    df = pd.DataFrame({"price": 1.0, "load": range(100, 172)}, index=idx)
+    gappy = df.drop(idx[5])                                   # one hour never arrived
+
+    out = lag_columns(gappy, ["load"], hours=24)
+
+    # Hour 30 must get hour 6's load (24h earlier), not the row 24 positions back.
+    assert out.loc[idx[30], "load"] == df.loc[idx[6], "load"]
+    # Hour 29's source (hour 5) is the missing one, so it has no value to take.
+    assert pd.isna(out.loc[idx[29], "load"])

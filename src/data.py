@@ -181,7 +181,11 @@ def _ercot_public_api():
 
     from gridstatus.ercot_api.ercot_api import ErcotAPI
 
-    needed = ("ERCOT_API_USERNAME", "ERCOT_API_PASSWORD", "ERCOT_PUBLIC_API_SUBSCRIPTION_KEY")
+    needed = (
+        "ERCOT_API_USERNAME",
+        "ERCOT_API_PASSWORD",
+        "ERCOT_PUBLIC_API_SUBSCRIPTION_KEY",
+    )
     missing = [name for name in needed if not os.environ.get(name)]
     if missing:
         raise RuntimeError(f"missing environment variables: {missing}")
@@ -241,6 +245,29 @@ def load_ercot_recent_prices(
         {PRICE_COL: raw["SettlementPointPrice"].to_numpy()}, index=index
     ).sort_index()
     return df[~df.index.duplicated(keep="first")]
+
+
+def lag_columns(df: pd.DataFrame, cols: list[str], hours: int = 24) -> pd.DataFrame:
+    """Return a copy of `df` in which each column in `cols` holds the value from
+    `hours` earlier; every other column, and the index, is unchanged.
+
+    The live job runs on the morning of day D, when day D's prices are all published
+    but its load and temperature are not. Lagging those columns by 24 hours means every
+    row pairs a price with exogenous values that were already known, so the model
+    trains and predicts on the same footing.
+
+        before                        after lag_columns(df, ["load"], hours=24)
+        ts            price  load     ts            price  load
+        Mon 00:00     30     50000    Mon 00:00     30     NaN
+        Tue 00:00     35     52000    Tue 00:00     35     50000
+        Wed 00:00     33     51000    Wed 00:00     33     52000
+
+    The lag is by elapsed time, not by row count: if an hour is missing from the
+    index, the rows after it must still receive the value from exactly `hours` before.
+    """
+    df = df.copy()
+    df[cols] = df[cols].shift(freq=pd.Timedelta(hours=hours)).reindex(df.index)
+    return df
 
 
 def load_weather(start: str, end: str, location: str = "houston") -> pd.DataFrame:
