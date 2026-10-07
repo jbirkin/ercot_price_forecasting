@@ -25,9 +25,10 @@ these notes say why it is that shape, what was tried, and what is still untested
 
 - **The backtest may give exogenous inputs a later cutoff than a trader would have.**
   `walk_forward` forecasts day D+1 from history through the last hour of day D, for
-  every column. As understood (not yet checked against ERCOT's market documentation),
-  day-ahead bids for D+1 are due at 10:00 on day D and results are published around
-  13:30. Day D's *prices* are known by then, having cleared on D-1. Day D's actual load
+  every column. Under ERCOT's Nodal Protocols (Section 4, checked 2026-10-07 via NPRR
+  903 and related revision documents on ercot.com), day-ahead submissions for D+1 close
+  at 10:00 on day D, when clearing starts, and results including settlement point
+  prices are posted as soon as practicable and no later than 13:30. Day D's *prices* are known by then, having cleared on D-1. Day D's actual load
   and temperature after about 10:00 are not. Runs using `--exog load temp_c` therefore
   see roughly 14 hours of exogenous history that would not exist at bid time;
   price-only runs are unaffected. Size of the effect is unmeasured. It also decides how
