@@ -128,8 +128,18 @@ Averages hide everything that matters in this market. For the LSTM:
 - [x] Phase 2 — scikit-learn gradient boosting + ridge + feature engineering
 - [x] Phase 3 — PyTorch LSTM + TensorFlow dilated temporal CNN
 - [x] Phase 4 — real ERCOT data pull + forecast-miss writeup
-- [ ] Phase 5 — Plotly Dash dashboard (Backtest tab built; Live Forecast tab and
-      deployment pending)
+- [ ] Phase 5 — Plotly Dash dashboard and live forecast (both tabs built and the daily
+      forecast job running since 2026-10-07; public deployment pending)
+
+### Live forecast
+
+A GitHub Actions job (`.github/workflows/daily_forecast.yml`) runs every morning at
+12:00 UTC, hours before ERCOT's day-ahead market for the next day closes at 10:00
+Central. It refreshes prices, load and temperature from current sources, retrains
+seasonal-naive, ridge, gradient boosting and the LSTM on the last 90 days, forecasts
+tomorrow's 24 hourly prices, and scores earlier forecasts once their real prices have
+published. Results go to the `live-data` branch, which the dashboard's Live Forecast
+tab reads. Each forecast is written before the prices it predicts exist.
 
 All six forecasters run under one harness and are compared on identical folds:
 
@@ -178,13 +188,19 @@ scripts/
   run_backtest.py # CLI: baselines only
   run_models.py   # CLI: all six models, one comparison table
   plot_results.py # CLI: figures from a saved run
+  refresh_data.py      # CLI: build the live job's data file from current sources
   forecast_next_day.py # CLI: fit on recent history, predict the next 24h (live job)
-  dashboard.py    # Plotly Dash app over a saved run
+  score_forecasts.py   # CLI: score past live forecasts once their prices publish
+  dashboard.py         # Plotly Dash app: Backtest tab and app wiring
+  dashboard_live.py    # the Live Forecast tab
+  dashboard_style.py   # light and dark palettes (DASHBOARD_THEME)
 tests/
   test_no_leakage.py  # 13 tests asserting no future data reaches a forecast
   test_losses.py      # 4 tests locking in weighted_mse_loss's spike-weighting behaviour
-  test_data.py        # 7 tests: load_weather DST/timezone handling, and ERCOT's
-                      # HourEnding/DSTFlag conversion for the Public Data API fetchers
+  test_data.py        # 9 tests: load_weather DST/timezone handling, ERCOT's
+                      # HourEnding/DSTFlag conversion, and lag_columns
+  test_metrics.py     # 2 tests for score_day (per-day error and battery revenue)
+  test_dashboard_live.py  # 2 tests for the Live Forecast tab's track record
 ```
 
 ## How leakage is prevented
