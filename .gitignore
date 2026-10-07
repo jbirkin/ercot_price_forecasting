@@ -13,3 +13,6 @@ outputs/
 # secrets in git history survive that change.
 .env
 .env.*
+
+# Local checkout of the live-data branch (a git worktree), read by the dashboard.
+/live-data/
