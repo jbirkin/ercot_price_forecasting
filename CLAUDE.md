@@ -69,3 +69,4 @@ branches in either folder while a backtest is running from it.
 - No "about to do" summaries
 - No filler or reasoning narration unless I ask
 - Straight to the answer
+- Use simple visuals where suitable
