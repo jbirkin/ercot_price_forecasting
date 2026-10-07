@@ -3,6 +3,7 @@
 Note: ERCOT prices go negative, so MAPE is unsafe — use MAE/RMSE plus spike
 precision/recall, and the dispatch capture ratio for economic value.
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -72,6 +73,34 @@ def dispatch_backtest(
         oracle += _daily_dispatch_revenue(a, a, hours, efficiency)
     capture = realized / oracle if oracle else float("nan")
     return {"realized": realized, "oracle": oracle, "capture_ratio": capture}
+
+
+def score_day(
+    actual: np.ndarray, prediction: np.ndarray, hours: int = 4, efficiency: float = 0.9
+) -> dict:
+    """Score one model's forecast for one day against the prices that were realised.
+
+    Returns three numbers for the live track record:
+
+        mae           mean absolute error of the forecast, $/MWh
+        revenue       what the battery earned acting on the FORECAST: it charges in the
+                      forecast's `hours` cheapest hours and discharges in its `hours`
+                      dearest, and is paid at the ACTUAL prices
+        best_revenue  the same battery acting on the actual prices themselves -- the
+                      most that day could have paid (perfect foresight)
+
+    Both revenue figures come from `_daily_dispatch_revenue(prices, signal, ...)`:
+    `signal` decides which hours the battery picks, `prices` is what it is paid.
+    """
+    mae = np.abs(actual - prediction).mean()
+    revenue = _daily_dispatch_revenue(
+        prices=actual, signal=prediction, hours=hours, efficiency=efficiency
+    )
+    best_revenue = _daily_dispatch_revenue(
+        prices=actual, signal=actual, hours=hours, efficiency=efficiency
+    )
+
+    return {"mae": mae, "revenue": revenue, "best_revenue": best_revenue}
 
 
 def summarize(result: pd.DataFrame) -> dict:

@@ -63,7 +63,7 @@ jobs:
       - name: Produce next-day forecast
         run: python -m scripts.forecast_next_day --data data/live.parquet --out results/live
 
-      - name: Publish to the live-data branch
+      - name: Add the forecast to the live-data checkout
         run: |
           # The day being forecast, e.g. 2026-10-08, names the archived copy. Keeping
           # one file per target day is what lets each forecast be scored later against
@@ -77,6 +77,16 @@ jobs:
           cp live-data/latest/next_day_forecast.csv "live-data/forecasts/$DAY.csv"
           cp live-data/latest/forecast_meta.json    "live-data/forecasts/$DAY.json"
 
+      - name: Score earlier forecasts
+        # Yesterday's forecast was for today, and today's prices are now published, so
+        # it can be scored. Today's forecast waits for tomorrow's run.
+        run: >
+          python -m scripts.score_forecasts
+          --forecasts live-data/forecasts --data data/live.parquet --out live-data
+
+      - name: Publish to the live-data branch
+        run: |
+          DAY=$(jq -r '.forecast_start[:10]' live-data/latest/forecast_meta.json)
           cd live-data
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
