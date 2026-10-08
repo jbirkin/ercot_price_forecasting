@@ -693,7 +693,7 @@ def backtest_tab(variants: dict[str, pd.DataFrame]) -> html.Div:
 
 
 def build_app() -> Dash:
-    app = Dash(__name__, title="ERCOT Forecast")
+    app = Dash(__name__, title="ERCOT price forecast")
     app.index_string = INDEX_TEMPLATE
     # Loaded once here, closed over by the callback below. The alternative -- reading
     # the parquets inside the callback -- would re-read ~1MB three times on every
@@ -715,7 +715,7 @@ def build_app() -> Dash:
             ),
             html.Div(
                 html.Div(
-                    "ERCOT Forecast",
+                    "ERCOT price forecast",
                     style={"fontWeight": "600", "fontSize": "15px"},
                 ),
                 style={
@@ -748,7 +748,8 @@ def build_app() -> Dash:
                     "Price and load data: ERCOT. ",
                     html.A("Weather data by Open-Meteo.com", href="https://open-meteo.com/",
                            target="_blank", style={"color": MUTED}),
-                    " (CC BY 4.0).",
+                    " (CC BY 4.0). Independent project. Not affiliated with or "
+                    "endorsed by ERCOT.",
                 ],
                 style={"padding": "0 32px 32px", "fontSize": "12px", "color": MUTED},
             ),
