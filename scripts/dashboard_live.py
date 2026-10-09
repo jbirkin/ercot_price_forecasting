@@ -24,6 +24,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from dash import Input, Output, dcc, html
 
+from scripts.live_fetch import fetch_live_data
 from scripts.dashboard_style import (
     ACCENT_TINT,
     BORDER,
@@ -69,7 +70,7 @@ def _read_long(path: Path) -> pd.DataFrame:
 
 def load_live(root: Path | None = None) -> dict:
     """Everything the tab needs, with None or an empty frame for anything missing."""
-    root = root or LIVE
+    root = root or fetch_live_data() or LIVE
     out = {"root": root, "forecast": None, "meta": None, "actuals": None}
     if (root / "latest/next_day_forecast.csv").exists():
         out["forecast"] = _read_long(root / "latest/next_day_forecast.csv")

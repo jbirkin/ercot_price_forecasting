@@ -1,0 +1,17 @@
+# How Render builds and runs the dashboard. See "README", "Live forecast".
+services:
+  - type: web
+    name: ercot-price-forecast
+    runtime: python
+    plan: free
+    branch: master
+    buildCommand: pip install -r requirements-dashboard.txt
+    startCommand: gunicorn scripts.wsgi:server --bind 0.0.0.0:$PORT
+    autoDeployTrigger: commit
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.12
+      - key: LIVE_DATA_REPO
+        value: jbirkin/ercot_price_forecasting
+      - key:  GITHUB_TOKEN
+        sync: false

@@ -1,0 +1,9 @@
+# What the hosted dashboard needs, and nothing else. It only reads files and draws
+# charts, so the modeling libraries in requirements.txt are deliberately left out.
+
+dash==4.4.1
+gunicorn==26.2.0
+numpy==2.4.6
+pandas==2.3.3
+plotly==6.8.0
+pyarrow==24.0.0
