@@ -198,3 +198,71 @@ def test_lag_columns_is_by_time_not_by_row_when_an_hour_is_missing():
     assert out.loc[idx[30], "load"] == df.loc[idx[6], "load"]
     # Hour 29's source (hour 5) is the missing one, so it has no value to take.
     assert pd.isna(out.loc[idx[29], "load"])
+
+
+def test_fill_unpublished_lag_fills_only_the_fall_back_days_last_hour():
+    from src.data import fill_unpublished_lag, lag_columns
+
+    # 2026-11-01 has 25 hours. Load is known through the end of 2026-10-31 only.
+    idx = pd.date_range("2026-10-30", "2026-11-02", freq="h", inclusive="left", tz="US/Central")
+    df = pd.DataFrame({"price": 1.0, "load": range(len(idx))}, index=idx, dtype=float)
+    df.loc[df.index >= pd.Timestamp("2026-11-01", tz="US/Central"), "load"] = float("nan")
+    today = pd.Timestamp("2026-11-01")
+
+    lagged = lag_columns(df, ["load"], hours=24)
+    out, n = fill_unpublished_lag(lagged, ["load"], 24, today)
+
+    last = pd.Timestamp("2026-11-01 23:00", tz="US/Central")
+    assert pd.isna(lagged.loc[last, "load"])                  # the clock-change hole
+    assert n == 1
+    assert out.loc[last, "load"] == lagged.loc[last - pd.Timedelta(hours=24), "load"]
+    assert out.drop(last).equals(lagged.drop(last))           # nothing else touched
+
+
+# --- fill_missing_days: the website fallback for days the API never published ----
+
+
+def _hourly(start, end, col, value=1.0):
+    idx = pd.date_range(pd.Timestamp(start).tz_localize("US/Central"),
+                        (pd.Timestamp(end) + pd.Timedelta(days=1)).tz_localize("US/Central"),
+                        freq="h", inclusive="left")
+    return pd.DataFrame({col: value}, index=idx)
+
+
+def test_missing_days_counts_clock_change_days_correctly():
+    from src.data import missing_days
+
+    df = _hourly("2026-10-29", "2026-11-01", "load")              # incl. 25-hour day
+    assert missing_days(df, "2026-10-29", "2026-11-01") == []
+    gappy = df.drop(df.index[df.index.day == 30])
+    gappy = gappy.drop(gappy.index[-1])                           # last hour of 1 Nov
+    assert missing_days(gappy, "2026-10-29", "2026-11-01") == [
+        pd.Timestamp("2026-10-30"), pd.Timestamp("2026-11-01")]
+
+
+def test_fill_missing_days_fetches_once_then_reads_the_store(tmp_path):
+    from src.data import fill_missing_days
+
+    api = _hourly("2026-10-29", "2026-10-31", "load")
+    api = api.drop(api.index[api.index.day == 30])
+    calls = []
+
+    def website(day):
+        calls.append(day)
+        return _hourly(day, day, "load", value=2.0)
+
+    store = tmp_path / "load.csv"
+    out, days = fill_missing_days(api, "2026-10-29", "2026-10-31", website, store=store)
+    assert days == [pd.Timestamp("2026-10-30")]
+    assert len(out) == 72 and out.index.is_monotonic_increasing
+    assert (out.loc[out.index.day == 30, "load"] == 2.0).all()
+    assert (out.loc[out.index.day != 30, "load"] == 1.0).all()   # API rows kept
+
+    # Next run: the website no longer serves the day, but the store has it.
+    def gone(day):
+        raise RuntimeError("not served")
+
+    again, days = fill_missing_days(api, "2026-10-29", "2026-10-31", gone, store=store)
+    assert days == [] and len(calls) == 1
+    assert again.equals(out)
+    assert str(again.index.tz) == "US/Central"

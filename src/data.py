@@ -247,6 +247,112 @@ def load_ercot_recent_prices(
     return df[~df.index.duplicated(keep="first")]
 
 
+# --- ERCOT website: the fallback for days the Public Data API is missing ----------
+#
+# The API sometimes never publishes a day (no load for 2026-10-30; 2026-11-02's
+# day-ahead prices were still absent the next morning) while ERCOT's website has it.
+# The website copies are the same reports: equal to the API to the cent and to the
+# MW where both exist (checked 2026-11-02 on 2026-10-29 load and 2026-11-01 prices,
+# a 25-hour day). So filling from them does not mix load sources.
+
+
+def load_ercot_website_prices(
+    day: pd.Timestamp, location: str = "HB_HOUSTON"
+) -> pd.DataFrame:
+    """Day-ahead hourly prices for one delivery `day` at trading hub `location`, from
+    ERCOT's website document archive via gridstatus. Same shape as
+    `load_ercot_recent_prices`. The archive is searched by publish date, so only
+    recent days can be reached."""
+    import gridstatus
+
+    raw = gridstatus.Ercot().get_spp(
+        date=day.strftime("%Y-%m-%d"),
+        market="DAY_AHEAD_HOURLY",
+        location_type="Trading Hub",
+    )
+    raw = raw[raw["Location"] == location]
+    if raw.empty:
+        raise ValueError(f"no website prices for {location} on {day:%Y-%m-%d}")
+    index = pd.DatetimeIndex(raw["Interval Start"]).tz_convert("US/Central")
+    return pd.DataFrame({PRICE_COL: raw["SPP"].to_numpy()}, index=index).sort_index()
+
+
+def load_ercot_website_load(day: pd.Timestamp) -> pd.DataFrame:
+    """Actual system-wide hourly load for one past operating `day`, from ERCOT's
+    website via gridstatus. Same shape as `load_ercot_actual_load`. gridstatus serves
+    only the last 14 days this way, hence the store in `fill_missing_days`."""
+    import gridstatus
+
+    raw = gridstatus.Ercot().get_load(date=day.strftime("%Y-%m-%d"))
+    index = pd.DatetimeIndex(raw["Interval Start"]).tz_convert("US/Central")
+    return pd.DataFrame({"load": raw["Load"].to_numpy()}, index=index).sort_index()
+
+
+def _local_day_bounds(start: str, end: str, tz: str) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """Midnight at the start of `start` and midnight after `end`, in `tz`."""
+    first = pd.Timestamp(start).tz_localize(tz)
+    stop = (pd.Timestamp(end) + pd.Timedelta(days=1)).tz_localize(tz)
+    return first, stop
+
+
+def missing_days(
+    df: pd.DataFrame, start: str, end: str, tz: str = "US/Central"
+) -> list[pd.Timestamp]:
+    """Return the local days ``start`` through ``end`` INCLUSIVE (as naive midnights)
+    on which `df` lacks at least one hour. Clock changes count correctly: a 25-hour
+    day needs all 25 rows, a 23-hour day only 23."""
+    first, stop = _local_day_bounds(start, end, tz)
+    expected = pd.date_range(first, stop, freq="h", inclusive="left")
+    gaps = expected.difference(df.index)
+    return sorted({ts.normalize().tz_localize(None) for ts in gaps})
+
+
+def fill_missing_days(
+    df: pd.DataFrame,
+    start: str,
+    end: str,
+    fetch_day,
+    store=None,
+    tz: str = "US/Central",
+) -> tuple[pd.DataFrame, list[pd.Timestamp]]:
+    """Fill the days `missing_days` finds in `df` with ``fetch_day(day)``.
+
+    `store`, if given, is a CSV path that keeps every row ever fetched this way. It is
+    read first, so a day the API never publishes is still available after the website
+    stops serving it. A fetch that fails is reported and skipped: the caller's own
+    missing-value check then stops the run.
+
+    Returns the filled frame and the days that were fetched in this call.
+    """
+    import pathlib
+
+    first, stop = _local_day_bounds(start, end, tz)
+    kept = pd.DataFrame(columns=df.columns)
+    if store is not None and pathlib.Path(store).exists():
+        kept = pd.read_csv(store, index_col=0)
+        kept.index = pd.to_datetime(kept.index, utc=True).tz_convert(tz)
+        in_range = kept.loc[(kept.index >= first) & (kept.index < stop)]
+        df = df.combine_first(in_range)
+
+    fetched, days = [], []
+    for day in missing_days(df, start, end, tz):
+        try:
+            fetched.append(fetch_day(day))
+            days.append(day)
+        except Exception as err:
+            print(f"website fallback failed for {day:%Y-%m-%d}: {type(err).__name__}: {err}")
+
+    if fetched:
+        new = pd.concat(fetched)
+        df = df.combine_first(new)
+        if store is not None:
+            store = pathlib.Path(store)
+            store.parent.mkdir(parents=True, exist_ok=True)
+            both = pd.concat([kept, new]) if len(kept) else new
+            both[~both.index.duplicated(keep="last")].sort_index().to_csv(store)
+    return df, days
+
+
 def lag_columns(df: pd.DataFrame, cols: list[str], hours: int = 24) -> pd.DataFrame:
     """Return a copy of `df` in which each column in `cols` holds the value from
     `hours` earlier; every other column, and the index, is unchanged.
@@ -268,6 +374,27 @@ def lag_columns(df: pd.DataFrame, cols: list[str], hours: int = 24) -> pd.DataFr
     df = df.copy()
     df[cols] = df[cols].shift(freq=pd.Timedelta(hours=hours)).reindex(df.index)
     return df
+
+
+def fill_unpublished_lag(
+    df: pd.DataFrame, cols: list[str], hours: int, today: pd.Timestamp
+) -> tuple[pd.DataFrame, int]:
+    """Fill the lagged `cols` of rows whose source hour falls on or after `today`
+    (naive local midnight) with the value from `hours` earlier still.
+
+    This only happens on the 25-hour day when clocks go back: its last hour, 23:00,
+    lagged by 24 elapsed hours lands on 00:00 the same day, whose load is not
+    published until the next morning. On every other day no row qualifies.
+
+    Returns the filled copy and the number of rows that were filled.
+    """
+    lag = pd.Timedelta(hours=hours)
+    unpublished = (df.index - lag).normalize().tz_localize(None) >= today
+    gaps = unpublished & df[cols].isna().any(axis=1).to_numpy()
+    earlier = df[cols].shift(freq=lag).reindex(df.index)
+    out = df.copy()
+    out.loc[gaps, cols] = out.loc[gaps, cols].fillna(earlier.loc[gaps])
+    return out, int(gaps.sum())
 
 
 def load_weather(start: str, end: str, location: str = "houston") -> pd.DataFrame:

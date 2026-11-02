@@ -58,7 +58,9 @@ jobs:
           ERCOT_API_USERNAME: ${{ secrets.ERCOT_API_USERNAME }}
           ERCOT_API_PASSWORD: ${{ secrets.ERCOT_API_PASSWORD }}
           ERCOT_PUBLIC_API_SUBSCRIPTION_KEY: ${{ secrets.ERCOT_PUBLIC_API_SUBSCRIPTION_KEY }}
-        run: python -m scripts.refresh_data --out data/live.parquet
+        # --backfill keeps days fetched from ERCOT's website when the API is missing
+        # them; inside live-data, so the publish step commits it for later runs.
+        run: python -m scripts.refresh_data --out data/live.parquet --backfill live-data/backfill
 
       - name: Produce next-day forecast
         run: python -m scripts.forecast_next_day --data data/live.parquet --out results/live
