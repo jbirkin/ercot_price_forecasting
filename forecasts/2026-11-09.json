@@ -1,0 +1,19 @@
+{
+  "generated_at": "2026-11-08T17:19:25+00:00",
+  "data_source": "data/live.parquet",
+  "data_ends": "2026-11-08 23:00:00-06:00",
+  "forecast_start": "2026-11-09 00:00:00-06:00",
+  "forecast_end": "2026-11-09 23:00:00-06:00",
+  "train_days": 90,
+  "exog": [
+    "load",
+    "temp_c"
+  ],
+  "models": [
+    "gbm",
+    "ridge",
+    "seasonal_naive_24h",
+    "torch_lstm"
+  ],
+  "code_commit": "c2ea486271a1c16c5b6a41719e5d9fdb85b01181"
+}
