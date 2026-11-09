@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-02T20:57:59+00:00",
+  "generated_at": "2026-11-02T17:25:30+00:00",
   "data_source": "data/live.parquet",
   "data_ends": "2026-11-02 23:00:00-06:00",
   "forecast_start": "2026-11-03 00:00:00-06:00",
