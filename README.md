@@ -116,17 +116,24 @@ Averages hide everything that matters in this market. For the LSTM:
 - [x] Phase 2 — scikit-learn gradient boosting + ridge + feature engineering
 - [x] Phase 3 — PyTorch LSTM + TensorFlow dilated temporal CNN
 - [x] Phase 4 — real ERCOT data pull + forecast-miss writeup
-- [ ] Phase 5 — Plotly Dash dashboard and live forecast (both tabs built and the daily forecast job
-      running since 2026-10-07; public deployment pending)
+- [x] Phase 5 — Plotly Dash dashboard and live forecast (daily forecast job running since
+      2026-10-07; dashboard deployed on Render at https://ercot-price-forecast.onrender.com)
 
 ### Live forecast
 
-A GitHub Actions job (`.github/workflows/daily_forecast.yml`) runs every morning at 12:00 UTC, hours
-before ERCOT's day-ahead market for the next day closes at 10:00 Central. It refreshes prices, load
+A GitHub Actions job (`.github/workflows/daily_forecast.yml`) runs once a day. It refreshes prices, load
 and temperature from current sources, retrains seasonal-naive, ridge, gradient boosting and the LSTM
 on the last 90 days, forecasts tomorrow's 24 hourly prices, and scores earlier forecasts once their
 real prices have published. Results go to the `live-data` branch, which the dashboard's Live
-Forecast tab reads. Each forecast is written before the prices it predicts exist.
+Forecast tab reads.
+
+The job is scheduled for 12:00 UTC, hours before ERCOT's day-ahead market for the next day closes
+at 10:00 Central, but GitHub starts scheduled jobs when it has capacity: from October to early
+November 2026 this one started 2.5 to 9 hours late. So most forecasts are made after the market
+closes, and some after ERCOT posts the predicted day's prices (around 12:32 Central). A trader could
+not have bid with those, but none of them is leaky: the job only reads data through the end of
+the day it runs on, so the prices it predicts never enter it. The Live Forecast tab says, for
+each forecast, whether it was made before or after the close.
 
 All six forecasters run under one harness and are compared on identical folds:
 

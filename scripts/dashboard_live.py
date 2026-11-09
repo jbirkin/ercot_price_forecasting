@@ -480,9 +480,11 @@ def live_tab(data: dict) -> html.Div:
     about = html.Div(
         [
             html.Strong("About this page. "),
-            "Every morning a scheduled job retrains each model on the last 90 days and "
-            "forecasts tomorrow's day-ahead prices before that market closes at 10:00 "
-            "Central. Each forecast is scored once ERCOT publishes the real prices.",
+            "Every day a scheduled job retrains each model on the last 90 days and "
+            "forecasts tomorrow's day-ahead prices. GitHub often starts the job hours "
+            "late, after that market closes at 10:00 Central, so the line below says "
+            "which side of the close each forecast fell. No forecast ever sees the "
+            "prices it predicts. Each is scored once ERCOT publishes the real prices.",
         ],
         style={
             "background": ACCENT_TINT,

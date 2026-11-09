@@ -70,6 +70,64 @@ these notes say why it is that shape, what was tried, and what is still untested
   currently exists specifically to show "every model loses to naive," which this
   result doesn't change (naive is still better on MAE).
 
+## 2026-10-21 — first 13 days of live forecasts: a calm fortnight, close results
+
+**What this is.** The daily GitHub Actions job (`.github/workflows/daily_forecast.yml`)
+has run every day since 2026-10-07, retraining seasonal-naive, ridge, gradient boosting
+and the LSTM on the last 90 days and forecasting the next day's Houston hub day-ahead
+prices. Each forecast is scored once that day's prices publish (`src.metrics.score_day`).
+These are the first 13 scored days, 2026-10-08 to 2026-10-20, from `scores.csv` on the
+`live-data` branch. Battery revenue is per MW of a 4-hour battery, one cycle a day at 90%
+efficiency; perfect foresight would have earned $1,940 over the period.
+
+| model | revenue | captured | mean daily MAE | days best on revenue | days best on MAE |
+|---|---|---|---|---|---|
+| gradient boosting | $1,690 | 87.1% | 10.5 | 6 | 3 |
+| ridge | $1,653 | 85.2% | 10.0 | 6 | 4 |
+| seasonal-naive | $1,617 | 83.4% | 11.6 | 5 | 3 |
+| LSTM | $1,538 | 79.3% | 13.0 | 1 | 3 |
+
+Ties count for each model involved, so the last two columns sum to more than 13.
+Captured is total revenue over total perfect-foresight revenue.
+
+| model | captured, backtest (640 days) | captured, live (13 days) |
+|---|---|---|
+| seasonal-naive | 80.3% | 83.4% |
+| ridge | 83.9% | 85.2% |
+| gradient boosting | 73.2% | 87.1% |
+| LSTM | 71.8% | 79.3% |
+
+**Caveats, which outweigh the ranking.**
+
+- **Thirteen days.** Gradient boosting's lead over seasonal-naive is $72 over the period,
+  about $5.50 a day, and the order changes from day to day; each of the top three was
+  best on 5 or 6 days. The backtest's seed-spread finding (2026-10-06 entry on the
+  `future-covariates` branch) is a reminder of how much single numbers move.
+- **No spikes.** The highest price on any day was $153, and most days peaked between $45
+  and $85. The backtest's largest errors, and seasonal-naive's advantage, came from
+  spike days, and none has occurred live. The live record says nothing yet about spikes.
+- **The dispatch rule always cycles.** On 2026-10-16 prices barely moved (daily maximum
+  $37, perfect foresight $39) and every model lost money: gradient boosting -$20, LSTM
+  -$5, ridge -$26, seasonal-naive -$33. A real operator would leave the battery idle on
+  such a day. The same rule is used in the backtest, so the comparison is consistent,
+  but calm days look slightly worse than they would in practice.
+- **Run timing.** The 12:00 UTC schedule started between 09:32 and 15:30 Central.
+  Three forecasts were made before the 10:00 day-ahead close. Two (for 2026-10-13 and
+  2026-10-14) were made after that day's prices had published at about 13:30. No
+  information leaked, because the refresh stops at the end of the current day, but on
+  those two days the forecast did not precede the prices it predicts.
+- **The simulation is generous.** It assumes the battery's own trades do not move
+  prices, ignores wear per cycle, assumes every intended trade happens at the day's
+  price where a real market accepts or rejects offers, and leaves out ancillary-service
+  revenue, which has been a large share of battery income in ERCOT. Capture ratios are
+  useful for comparing forecasts with each other, not as an estimate of what a battery
+  would earn.
+
+**Reading it.** On ordinary days the daily price shape is regular enough that any of the
+simple models captures most of the available revenue, and that revenue is small: the
+backtest's perfect-foresight figure is about $171 a day per MW. Where a better forecast
+would matter is the rare spike day, which this period did not contain.
+
 ## 2026-10-06 — day-ahead prices from the Public Data API match the archive exactly
 
 **Why this ran.** `load_ercot_prices` reads gridstatus's yearly DAM archive, which lags
