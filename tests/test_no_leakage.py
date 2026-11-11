@@ -7,6 +7,7 @@ mechanically rather than trusting the code review.
 
 Run: python -m pytest tests/ -q
 """
+
 from __future__ import annotations
 
 import numpy as np
@@ -15,7 +16,7 @@ import pytest
 
 from src.backtest import walk_forward
 from src.baselines import SeasonalNaive
-from src.data import make_synthetic_prices
+from src.data import last_posting_before_deadline, make_synthetic_prices
 from src.features import calendar_features, lag_features
 from src.gbm import GBMForecaster, future_feature_frame
 from src.windowing import (
@@ -61,7 +62,9 @@ def test_walk_forward_never_shows_future_to_the_model(df):
 
 
 def test_walk_forward_folds_are_contiguous_and_non_overlapping(df):
-    result = walk_forward(df, lambda: SeasonalNaive(24), train_days=30, horizon=24, step=24)
+    result = walk_forward(
+        df, lambda: SeasonalNaive(24), train_days=30, horizon=24, step=24
+    )
     per_fold = result.groupby("fold").apply(
         lambda g: (g.index.min(), g.index.max()), include_groups=False
     )
@@ -75,7 +78,9 @@ def test_walk_forward_folds_are_contiguous_and_non_overlapping(df):
 
 
 def test_lag_features_only_look_backwards():
-    s = pd.Series(np.arange(500.0), index=pd.date_range("2024-01-01", periods=500, freq="h"))
+    s = pd.Series(
+        np.arange(500.0), index=pd.date_range("2024-01-01", periods=500, freq="h")
+    )
     lf = lag_features(s, lags=(24,))
     # lag_24 at position t must equal the value at t-24, never t or later.
     assert lf["lag_24"].iloc[100] == s.iloc[76]
@@ -180,3 +185,26 @@ def test_inference_window_is_the_tail_of_history(df):
     window = prep["infer_window"][0, :, 0]
     expected = prep["scaler"].transform(hist["price"].to_numpy()[-72:])
     np.testing.assert_allclose(window, expected, rtol=1e-5)
+
+
+def test_posting_choice_respects_the_10am_deadline():
+    posts = pd.Series(
+        pd.to_datetime(
+            [
+                "2026-11-09 08:55:10",
+                "2026-11-09 09:55:12",
+                "2026-11-09 10:00:00",
+                "2026-11-09 10:55:00",
+            ]
+        )
+    )
+    day = pd.Timestamp("2026-11-10")
+
+    assert last_posting_before_deadline(posts, day) == pd.Timestamp(
+        "2026-11-09 09:55:12"
+    )
+    assert last_posting_before_deadline(posts.drop(1), day) == pd.Timestamp(
+        "2026-11-09 08:55:10"
+    )
+    with pytest.raises(ValueError):
+        last_posting_before_deadline(posts, pd.Timestamp("2026-11-09"))

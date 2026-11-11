@@ -122,6 +122,8 @@ def load_ercot_prices(
     tz = df.index.tz
     df = df.loc[start_ts.tz_localize(tz) : end_ts.tz_localize(tz)]
     return df[[PRICE_COL]]
+    df = df.loc[start_ts.tz_localize(tz) : end_ts.tz_localize(tz)]
+    return df[[PRICE_COL]]
 
 
 def load_ercot_load(start: str, end: str) -> pd.DataFrame:
@@ -167,7 +169,7 @@ def _hour_ending_to_interval_start(
     Spring-forward days simply have no ``03:00`` row (23 rows); fall-back days have
     the duplicated ``02:00`` (25 rows).
     """
-    hour = hour_ending.str[:2].astype(int) - 1
+    hour = hour_ending.astype(str).str.split(":").str[0].astype(int) - 1
     naive = pd.to_datetime(operating_day) + pd.to_timedelta(hour, unit="h")
     local = naive.dt.tz_localize("US/Central", ambiguous=~dst_flag)
 
@@ -215,6 +217,59 @@ def load_ercot_actual_load(start: str, end: str) -> pd.DataFrame:
     )
     df = pd.DataFrame({"load": raw["Total"].to_numpy()}, index=index).sort_index()
     return df[~df.index.duplicated(keep="first")]
+
+
+def last_posting_before_deadline(
+    post_times: pd.Series, forecast_day: pd.Timestamp, deadline_hour: int = 10
+) -> pd.Timestamp:
+    """Return the latest posting time strictly before ``deadline_hour``:00 on the
+    day before ``forecast_day``. Times are naive US/Central, as ERCOT gives them."""
+    deadline = (
+        forecast_day.normalize()
+        - pd.Timedelta(days=1)
+        + pd.Timedelta(hours=deadline_hour)
+    )
+    eligible = post_times[post_times < deadline]
+    if eligible.empty:
+        raise ValueError(f"no posting before {deadline}")
+    return eligible.max()
+
+
+FORECAST_REPORTS = {
+    "load_fc": {"date": "DeliveryDate", "hour": "HourEnding", "value": "SystemTotal"},
+    "wind_fc": {
+        "date": "DELIVERY_DATE",
+        "hour": "HOUR_ENDING",
+        "value": "STWPF_SYSTEM_WIDE",
+    },
+    "solar_fc": {
+        "date": "DELIVERY_DATE",
+        "hour": "HOUR_ENDING",
+        "value": "STPPF_SYSTEM_WIDE",
+    },
+}
+
+
+def forecast_day_from_posting(
+    raw: pd.DataFrame, report: str, forecast_day: pd.Timestamp
+) -> pd.Series:
+    """From one archived posting of an ERCOT forecast report, return its hourly
+    forecast for ``forecast_day``, indexed by tz-aware interval start."""
+    cols = FORECAST_REPORTS[report]
+    if report == "load_fc":
+        raw = raw[raw["InUseFlag"] == "Y"]
+    dates = pd.to_datetime(raw[cols["date"]], format=r"%m/%d/%Y")
+    day = raw[dates == forecast_day.normalize()]
+    index = _hour_ending_to_interval_start(
+        day[cols["date"]], day[cols["hour"]], day["DSTFlag"] == "Y"
+    )
+    if not index.is_unique:
+        raise ValueError(
+            f"{report}: more than one row for some hour on {forecast_day:%Y-%m-%d}"
+        )
+    return pd.Series(
+        day[cols["value"]].to_numpy(), index=index, name=report
+    ).sort_index()
 
 
 def load_ercot_recent_prices(
@@ -288,7 +343,9 @@ def load_ercot_website_load(day: pd.Timestamp) -> pd.DataFrame:
     return pd.DataFrame({"load": raw["Load"].to_numpy()}, index=index).sort_index()
 
 
-def _local_day_bounds(start: str, end: str, tz: str) -> tuple[pd.Timestamp, pd.Timestamp]:
+def _local_day_bounds(
+    start: str, end: str, tz: str
+) -> tuple[pd.Timestamp, pd.Timestamp]:
     """Midnight at the start of `start` and midnight after `end`, in `tz`."""
     first = pd.Timestamp(start).tz_localize(tz)
     stop = (pd.Timestamp(end) + pd.Timedelta(days=1)).tz_localize(tz)
@@ -340,7 +397,9 @@ def fill_missing_days(
             fetched.append(fetch_day(day))
             days.append(day)
         except Exception as err:
-            print(f"website fallback failed for {day:%Y-%m-%d}: {type(err).__name__}: {err}")
+            print(
+                f"website fallback failed for {day:%Y-%m-%d}: {type(err).__name__}: {err}"
+            )
 
     if fetched:
         new = pd.concat(fetched)

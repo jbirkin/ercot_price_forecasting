@@ -19,6 +19,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pandas as pd
+import pytest
 
 from src.data import load_weather
 
@@ -266,3 +267,46 @@ def test_fill_missing_days_fetches_once_then_reads_the_store(tmp_path):
     assert days == [] and len(calls) == 1
     assert again.equals(out)
     assert str(again.index.tz) == "US/Central"
+
+
+# --- ERCOT forecast postings -> one forecast day ---------------------------------
+
+
+def _load_posting() -> pd.DataFrame:
+    """A tiny archived load posting: the fall-back day 3 Nov 2024 (25 hours) for an
+    in-use model E and an unused model X, plus one row for the next day."""
+    hours = [f"{h}:00" for h in range(1, 25)]
+    hours.insert(2, "2:00")
+    dst = ["Y" if i == 2 else "N" for i in range(25)]
+    e = pd.DataFrame(
+        {
+            "DeliveryDate": "11/03/2024",
+            "HourEnding": hours,
+            "DSTFlag": dst,
+            "SystemTotal": range(25),
+            "Model": "E",
+            "InUseFlag": "Y",
+        }
+    )
+    x = e.assign(SystemTotal=999, Model="X", InUseFlag="N")
+    next_day = e.iloc[[0]].assign(DeliveryDate="11/04/2024", SystemTotal=-1)
+    return pd.concat([e, x, next_day], ignore_index=True)
+
+
+def test_forecast_day_keeps_only_in_use_rows_for_that_day():
+    from src.data import forecast_day_from_posting
+
+    s = forecast_day_from_posting(_load_posting(), "load_fc", pd.Timestamp("2024-11-03"))
+    assert len(s) == 25 and s.index.is_unique
+    assert list(s) == list(range(25))
+    assert s.index[0] == pd.Timestamp("2024-11-03 00:00", tz="US/Central")
+    assert s.index[2].utcoffset() == pd.Timedelta(hours=-6)
+
+
+def test_forecast_day_refuses_two_in_use_rows_for_one_hour():
+    from src.data import forecast_day_from_posting
+
+    raw = _load_posting()
+    raw.loc[raw["Model"] == "X", "InUseFlag"] = "Y"
+    with pytest.raises(ValueError):
+        forecast_day_from_posting(raw, "load_fc", pd.Timestamp("2024-11-03"))
