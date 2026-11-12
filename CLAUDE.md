@@ -40,7 +40,10 @@ branches in either folder while a backtest is running from it.
   lag by days to weeks and feed the backtest. ERCOT's Public Data API
   (`load_ercot_recent_prices`, `load_ercot_actual_load`) is current and feeds the live
   job. API prices equal the archive exactly; API load runs about 0.56% above settled
-  load, so do not mix the two load sources in one file.
+  load, so do not mix the two load sources in one file. When the API skips a day (it
+  did for load on 2026-10-30), `scripts/refresh_data.py` fills it from ERCOT's website
+  copy of the same report, which matches the API exactly, and keeps it in
+  `live-data/backfill/`.
 - **Credentials.** The Public Data API needs `ERCOT_API_USERNAME`, `ERCOT_API_PASSWORD`
   and `ERCOT_PUBLIC_API_SUBSCRIPTION_KEY`. Locally they live in `.env` (gitignored;
   load with `set -a && source .env && set +a`); for GitHub Actions they are repository
