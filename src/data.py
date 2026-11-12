@@ -260,8 +260,14 @@ def forecast_day_from_posting(
         raw = raw[raw["InUseFlag"] == "Y"]
     dates = pd.to_datetime(raw[cols["date"]], format=r"%m/%d/%Y")
     day = raw[dates == forecast_day.normalize()]
+    hours = day[cols["hour"]].astype(str).str.split(":").str[0].astype(int)
+    midnight = forecast_day.normalize()
+    start = midnight.tz_localize("US/Central")
+    end = (midnight + pd.Timedelta(days=1)).tz_localize("US/Central")
+    if end - start == pd.Timedelta(hours=23) and 2 not in hours.values:
+        hours = hours.replace(3, 2)
     index = _hour_ending_to_interval_start(
-        day[cols["date"]], day[cols["hour"]], day["DSTFlag"] == "Y"
+        day[cols["date"]], hours, day["DSTFlag"] == "Y"
     )
     if not index.is_unique:
         raise ValueError(

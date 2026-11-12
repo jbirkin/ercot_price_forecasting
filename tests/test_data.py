@@ -310,3 +310,24 @@ def test_forecast_day_refuses_two_in_use_rows_for_one_hour():
     raw.loc[raw["Model"] == "X", "InUseFlag"] = "Y"
     with pytest.raises(ValueError):
         forecast_day_from_posting(raw, "load_fc", pd.Timestamp("2024-11-03"))
+
+
+def test_solar_spring_forward_hour_3_is_read_as_hour_2():
+    """On the day the clocks go forward the solar report skips hour 2 and keeps
+    hour 3 (seen in every 2024 and 2025 posting checked); wind and load skip 3."""
+    from src.data import forecast_day_from_posting
+
+    hours = [h for h in range(1, 25) if h != 2]
+    raw = pd.DataFrame(
+        {
+            "DELIVERY_DATE": "03/10/2024",
+            "HOUR_ENDING": hours,
+            "STPPF_SYSTEM_WIDE": range(23),
+            "DSTFlag": "N",
+        }
+    )
+    s = forecast_day_from_posting(raw, "solar_fc", pd.Timestamp("2024-03-10"))
+    assert len(s) == 23 and s.index.is_unique
+    assert s.index[1] == pd.Timestamp("2024-03-10 01:00", tz="US/Central")
+    assert s.index[2] == pd.Timestamp("2024-03-10 03:00", tz="US/Central")
+    assert list(s) == list(range(23))
