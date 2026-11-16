@@ -33,12 +33,10 @@ these notes say why it is that shape, what was tried, and what is still untested
   see roughly 14 hours of exogenous history that would not exist at bid time;
   price-only runs are unaffected. Size of the effect is unmeasured. It also decides how
   the live data file should treat its ragged end (2026-10-06 entry below).
-- **Forward-looking inputs that actually move day-ahead prices are untried.** The
-  temperature forecast gave no measurable benefit (2026-10-07 entry below), and
-  temperature is a weak stand-in for what changes price from one day to the next:
-  ERCOT's own load, wind and solar forecasts, and outages. The known-ahead route now
-  exists to carry them (`--future-exog`), and the Public Data API may serve their
-  historical vintages; neither has been tested.
+- **ERCOT's forecasts have only been tried in the LSTM.** They roughly double spike
+  recall and lift capture from 0.73 to 0.84 (2026-11-13 entry below), but they haven't
+  been tried in gradient boosting, as net load, or in the live job. Outages are still
+  untried.
 - **Single-seed LSTM comparisons elsewhere in this logbook predate the seed-spread
   measurement** (0.25 MAE between two seeds of the same configuration). The
   `load_90d` / `load_temp_90d` / `spike_alpha05` conclusions have not been re-read
@@ -79,6 +77,59 @@ these notes say why it is that shape, what was tried, and what is still untested
   to the headline table — it costs 75% more fit time for the gain, and the headline
   currently exists specifically to show "every model loses to naive," which this
   result doesn't change (naive is still better on MAE).
+
+## 2026-11-13 — ERCOT's own load, wind and solar forecasts: a big gain on spikes and revenue, none on MAE
+
+**Why this ran.** The temperature forecast didn't help (2026-10-07 entry below), and I'd
+argued that temperature is a weak stand-in for what actually moves day-ahead prices. So
+this gives the LSTM ERCOT's own forecasts for the forecast day instead: load (the
+in-use model for each hour, report np3-565-cd), wind (STWPF, np4-732-cd) and solar
+(STPPF, np4-737-cd), each taken from the last posting before 10:00 Central on the day
+before, i.e. what a trader would have had at the bid deadline. Fetching and the as-of
+rule are in the 2026-11-12 entry. Same setup as the compact-calendar baseline, with the
+three forecasts added to the known-ahead inputs:
+`--exog load temp_c --future-exog temp_c_fc load_fc wind_fc solar_fc --future-calendar compact`,
+plus `--seed 1`, on `data/ercot_2024_2025_fc_ercot.parquet` (built by
+`scripts/add_ercot_forecasts.py`), commit d1942d2.
+
+**Checking the baseline first.** Before comparing against the stored baseline I reran
+`future_cal_fc_compact` on today's code (`future_cal_fc_compact_rerun`). Every metric
+and all 15,360 hourly predictions matched the 2026-10-07 run exactly, so both stored
+seeds are used as the baseline below.
+
+**The rule, set before running.** It only counts as a win on a metric if both new seeds
+beat both baseline seeds, since two seeds of one configuration have differed by 0.25
+MAE.
+
+| configuration | folder | seed | MAE | RMSE | spike recall | spike precision | capture |
+|---|---|---|---|---|---|---|---|
+| baseline (temp forecast) | `future_cal_fc_compact` | 0 | 12.962 | 39.333 | 0.204 | 0.387 | 0.713 |
+| baseline (temp forecast) | `future_cal_fc_compact_seed1` | 1 | 13.082 | 40.094 | 0.233 | 0.324 | 0.753 |
+| + ERCOT forecasts | `ercot_fc_compact` | 0 | 13.091 | 38.872 | 0.525 | 0.345 | 0.849 |
+| + ERCOT forecasts | `ercot_fc_compact_seed1` | 1 | 12.790 | 38.348 | 0.581 | 0.347 | 0.836 |
+| seasonal-naive, for reference | `baseline_640` | - | 11.548 | 49.881 | 0.458 | 0.458 | 0.803 |
+
+**Result.** Spike recall, capture and RMSE pass the rule easily. Recall goes from about
+0.22 to 0.55, so the model now catches over half the hours above $67.20 rather than
+about one in five. Capture goes from 0.73 to 0.84 on average, and RMSE from 39.7 to
+38.6. MAE doesn't pass: seed 1 is the best of the four at 12.79, but seed 0 is worse
+than the seed 0 baseline, so it's a tie within seed noise. Spike precision doesn't
+pass either, at about 0.35 it sits between the two baselines. The model flags a lot
+more spike hours than before and catches far more real ones, but about the same share
+of its flags are wrong.
+
+**Against seasonal-naive.** This is the first LSTM run that beats yesterday's prices on
+capture (0.84 against 0.80) and on spike recall (0.55 against 0.46). It still loses on
+MAE (12.9 against 11.5) and on spike precision (0.35 against 0.46), so the README
+headline that naive wins on typical hours still holds.
+
+**What this does and doesn't show.** It fits the idea that the model can now see tight
+hours coming, when low wind and solar meet high load, which yesterday's price and
+today's temperature can't tell it. That's my reading, I haven't broken the gain down by
+input or by type of day. Two seeds can't pin down the size of the gain exactly, but the
+change in recall and capture is several times the gap between seeds. Not tested yet:
+the same inputs in gradient boosting, net load (load minus wind minus solar) as one
+input instead of three, and whether it holds up in the live job.
 
 ## 2026-10-21 — first 13 days of live forecasts: a calm fortnight, close results
 
