@@ -128,16 +128,19 @@ def build_factory(name: str, args) -> tuple:
         return (lambda: SeasonalNaive(season=24), "")
     if name == "seasonal_naive_168h":
         return (lambda: SeasonalNaive(season=168), "")
-    if name == "ridge":
-        return (lambda: LinearRegressionForecaster(), "refit every origin")
-    if name == "gbm":
-        return (
-            lambda: GBMForecaster(max_iter=args.gbm_iter),
-            "refit every origin",
-        )
-    exog = tuple(args.exog)
     future_exog = tuple(args.future_exog)
     future_note = f", future_exog={future_exog}" if future_exog else ""
+    if name == "ridge":
+        return (
+            lambda: LinearRegressionForecaster(future_exog=future_exog),
+            f"refit every origin{future_note}",
+        )
+    if name == "gbm":
+        return (
+            lambda: GBMForecaster(max_iter=args.gbm_iter, future_exog=future_exog),
+            f"refit every origin{future_note}",
+        )
+    exog = tuple(args.exog)
     exog_note = f", exog={exog}" if exog else ""
     spike_note = f", spike_alpha={args.spike_alpha}" if args.spike_alpha else ""
     seed_note = f", seed={args.seed}" if args.seed else ""

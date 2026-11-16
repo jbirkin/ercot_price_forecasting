@@ -83,9 +83,11 @@ class GBMForecaster:
         min_samples_leaf: int = 20,
         l2_regularization: float = 1.0,
         random_state: int = 0,
+        future_exog: tuple[str, ...] = (),
     ):
         self.lags = lags
         self.price_col = price_col
+        self.future_exog = tuple(future_exog)
         self.model = HistGradientBoostingRegressor(
             max_iter=max_iter,
             learning_rate=learning_rate,
@@ -98,6 +100,8 @@ class GBMForecaster:
     def fit(self, history: pd.DataFrame) -> "GBMForecaster":
         prices = history[self.price_col]
         X = _feature_frame(prices, lags=self.lags)
+        if self.future_exog:
+            X = X.join(history[list(self.future_exog)])
         y = prices
         # Drop the warm-up rows where the longest lag/rolling window is undefined.
         mask = X.notna().all(axis=1) & y.notna()
@@ -109,8 +113,12 @@ class GBMForecaster:
         self._history = prices
         return self
 
-    def predict(self, horizon: int) -> np.ndarray:
+    def predict(self, horizon: int, known_future=None) -> np.ndarray:
         X_future = future_feature_frame(self._history, horizon, lags=self.lags)
+        if self.future_exog:
+            X_future = X_future.join(known_future[list(self.future_exog)])
+            if X_future.isna().any().any():
+                raise ValueError("known_future does not cover the forecast hours")
         return self.model.predict(X_future)
 
 
@@ -119,23 +127,36 @@ class LinearRegressionForecaster:
     seasonal-naive baselines and the tree ensemble. If the GBM cannot beat ridge on
     these features, the extra capacity is not doing anything."""
 
-    def __init__(self, lags=DEFAULT_LAGS, price_col: str = PRICE_COL, alpha: float = 1.0):
+    def __init__(
+        self,
+        lags=DEFAULT_LAGS,
+        price_col: str = PRICE_COL,
+        alpha: float = 1.0,
+        future_exog: tuple[str, ...] = (),
+    ):
         from sklearn.linear_model import Ridge
         from sklearn.pipeline import make_pipeline
         from sklearn.preprocessing import StandardScaler
 
         self.lags = lags
         self.price_col = price_col
+        self.future_exog = tuple(future_exog)
         self.model = make_pipeline(StandardScaler(), Ridge(alpha=alpha))
 
     def fit(self, history: pd.DataFrame) -> "LinearRegressionForecaster":
         prices = history[self.price_col]
         X = _feature_frame(prices, lags=self.lags)
+        if self.future_exog:
+            X = X.join(history[list(self.future_exog)])
         mask = X.notna().all(axis=1) & prices.notna()
         self.model.fit(X[mask], prices[mask])
         self._history = prices
         return self
 
-    def predict(self, horizon: int) -> np.ndarray:
+    def predict(self, horizon: int, known_future=None) -> np.ndarray:
         X_future = future_feature_frame(self._history, horizon, lags=self.lags)
+        if self.future_exog:
+            X_future = X_future.join(known_future[list(self.future_exog)])
+            if X_future.isna().any().any():
+                raise ValueError("known_future does not cover the forecast hours")
         return self.model.predict(X_future)
