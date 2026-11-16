@@ -33,10 +33,14 @@ these notes say why it is that shape, what was tried, and what is still untested
   see roughly 14 hours of exogenous history that would not exist at bid time;
   price-only runs are unaffected. Size of the effect is unmeasured. It also decides how
   the live data file should treat its ragged end (2026-10-06 entry below).
-- **ERCOT's forecasts have only been tried in the LSTM.** They roughly double spike
-  recall and lift capture from 0.73 to 0.84 (2026-11-13 entry below), but they haven't
-  been tried in gradient boosting, as net load, or in the live job. Outages are still
-  untried.
+- **ERCOT's forecasts aren't in the live job yet.** They help ridge, gradient boosting
+  and the LSTM, and ridge with them is now the best revenue model at 0.929 capture
+  (2026-11-16 entry below). Still untried: net load as one input, the live job, and
+  outages.
+- **The bootstrap treats test days as independent.** Prices run in regimes that last
+  weeks, so neighbouring days aren't independent and the 95% intervals from
+  `scripts/bootstrap_compare.py` are probably a bit too narrow. Redrawing blocks of
+  days instead of single days would fix that; untested how much it changes.
 - **Single-seed LSTM comparisons elsewhere in this logbook predate the seed-spread
   measurement** (0.25 MAE between two seeds of the same configuration). The
   `load_90d` / `load_temp_90d` / `spike_alpha05` conclusions have not been re-read
@@ -77,6 +81,82 @@ these notes say why it is that shape, what was tried, and what is still untested
   to the headline table — it costs 75% more fit time for the gain, and the headline
   currently exists specifically to show "every model loses to naive," which this
   result doesn't change (naive is still better on MAE).
+
+## 2026-11-16 — ERCOT's forecasts in ridge and gradient boosting: ridge is now the best revenue model
+
+**Why this ran.** The 2026-11-13 entry showed ERCOT's load, wind and solar forecasts
+help the LSTM a lot on spikes and revenue. The obvious question was whether that's the
+inputs or the LSTM, so I gave the same three forecasts to ridge and gradient boosting.
+Each goes in as an extra feature on the row of the hour it forecasts, next to the
+existing calendar and lagged-price features. `GBMForecaster` and
+`LinearRegressionForecaster` in `src/gbm.py` now take `future_exog`, and `predict` gets
+the forecast day's values through `known_future`, the same way the LSTM does. It stops
+with an error if they don't line up with the forecast hours, because both models would
+otherwise carry on quietly with missing values. Neither model gets temperature, so the
+only change is the three forecasts. Command: `--models ridge` and `--models gbm`, each
+with `--future-exog load_fc wind_fc solar_fc`, on
+`data/ercot_2024_2025_fc_ercot.parquet`. Test days are 2024-03-31 to 2025-12-30, 640 of
+them.
+
+**Checking the baseline first.** I reran plain ridge and gradient boosting on the new
+data file (`gbm_ridge_rerun`). Both matched `baseline_640` exactly, and all 15,360
+gradient boosting predictions were identical.
+
+**A new rule, set before looking.** Ridge and gradient boosting give the same answer
+every run, so the seed rule from the LSTM entry doesn't apply - there's no seed spread
+to beat. What's left is luck in which days ended up in the test set.
+`scripts/bootstrap_compare.py` does a paired bootstrap: it redraws the 640 test days
+with replacement 5,000 times, scores both runs on the same redrawn days, and takes the
+middle 95% of "new minus old". A difference only counts if that range doesn't include
+zero. It uses a fixed seed, so it reproduces.
+
+| model | folder | MAE | RMSE | precision | recall | F1 | capture |
+|---|---|---|---|---|---|---|---|
+| ridge | `gbm_ridge_rerun` | 13.152 | 41.170 | 0.402 | 0.358 | 0.379 | 0.839 |
+| ridge + ERCOT forecasts | `ercot_fc_ridge` | 12.346 | 38.460 | 0.426 | 0.600 | 0.498 | 0.929 |
+| gradient boosting | `gbm_ridge_rerun` | 12.788 | 42.996 | 0.353 | 0.469 | 0.403 | 0.732 |
+| gradient boosting + ERCOT forecasts | `ercot_fc_gbm` | 11.473 | 46.142 | 0.430 | 0.665 | 0.522 | 0.849 |
+| LSTM + ERCOT forecasts, seed 0 | `ercot_fc_compact` | 13.091 | 38.872 | 0.345 | 0.525 | 0.417 | 0.849 |
+| LSTM + ERCOT forecasts, seed 1 | `ercot_fc_compact_seed1` | 12.790 | 38.348 | 0.347 | 0.581 | 0.434 | 0.836 |
+| seasonal-naive | `baseline_640` | 11.548 | 49.881 | 0.458 | 0.458 | 0.458 | 0.803 |
+
+**Each model against itself without the forecasts.** Ridge is better on MAE (-0.81,
+95% range -1.31 to -0.32), RMSE, recall (+0.24), F1 and capture (+0.090, range +0.061
+to +0.124). Precision went up 0.024 but the range is -0.036 to +0.077, so I can't
+tell it apart from no change. Gradient boosting is better on MAE (-1.32, range -2.19
+to -0.40), precision (+0.077), recall (+0.20), F1 and capture (+0.117, range +0.077 to
++0.167). Its RMSE went up 3.15, but the range is -2.81 to +10.26, so that's not a real
+worsening either. The range is lopsided towards worse, which fits a few days with very
+big misses, but I haven't looked at which days. I also ran the bootstrap on the two
+LSTM seeds against their own baselines: both pass on recall, F1 and capture, neither
+on MAE or precision, and RMSE passes for seed 1 but not seed 0. That's the same verdict
+as the seed rule in the 2026-11-13 entry except for RMSE, where the bootstrap is
+stricter.
+
+**Across models.** The same script works on any two runs over the same days, so I
+compared the models with each other too. "Better" means the first-named model.
+
+| comparison | MAE | RMSE | precision | recall | F1 | capture |
+|---|---|---|---|---|---|---|
+| ridge + ERCOT vs seasonal-naive | - | better | - | better | - | better, +0.127 |
+| gradient boosting + ERCOT vs seasonal-naive | - | - | - | better | better | - |
+| ridge + ERCOT vs LSTM + ERCOT seed 0 | better | - | better | better | better | better, +0.081 |
+| ridge + ERCOT vs LSTM + ERCOT seed 1 | - | - | better | - | better | better, +0.093 |
+| ridge + ERCOT vs gradient boosting + ERCOT | - | better | - | worse | - | better, +0.080 |
+
+**What this does and doesn't show.** The forecasts help all three models, so most of
+the LSTM's gain in the last entry was the inputs, not the LSTM. Ridge, a straight-line
+fit, uses them best for revenue, and its capture beats every other model by more than
+luck: the low end of the range is at least +0.056 in every comparison. My guess is
+that over most hours price is close to a straight-line function of load minus wind and
+solar, so ridge doesn't need anything fancier, but I haven't tested that. Gradient
+boosting catches the most spikes (recall 0.665) but earns less from them, maybe because
+it picks the charging hours less well - also untested. Its MAE of 11.47 is lower than
+naive's 11.55, but the range is -1.08 to +0.99, so I can't claim any model beats naive
+on MAE. Ridge's MAE gap to naive is within luck too now (+0.80, range -0.15 to +1.68).
+All of this is one test period with one set of settings per model and no tuning, and
+the bootstrap treats days as independent, which probably makes the ranges a bit narrow
+(see open questions).
 
 ## 2026-11-13 — ERCOT's own load, wind and solar forecasts: a big gain on spikes and revenue, none on MAE
 
