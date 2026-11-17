@@ -211,6 +211,51 @@ change in recall and capture is several times the gap between seeds. Not tested 
 the same inputs in gradient boosting, net load (load minus wind minus solar) as one
 input instead of three, and whether it holds up in the live job.
 
+## 2026-11-12 — ERCOT's own load, wind and solar forecasts: what the archive holds
+
+**What this is.** Groundwork for using ERCOT's published forecasts as model inputs
+(branch `ercot-forecast-fetcher`, `scripts/fetch_ercot_forecasts.py`). Three reports, all
+posted hourly through the Public Data API and kept in its archive back past 2023:
+`np3-565-cd` (seven-day load forecast by model), `np4-732-cd` (wind) and `np4-737-cd`
+(solar). We keep one column from each: the in-use load forecast's `SystemTotal`,
+`STWPF_SYSTEM_WIDE` (wind) and `STPPF_SYSTEM_WIDE` (solar), ERCOT's central estimates.
+
+**As-of rule.** For forecast day D, use the last posting made before 10:00 Central on
+D-1, the day-ahead bid deadline (`src.data.last_posting_before_deadline`, tested in
+`tests/test_no_leakage.py`). Checked against the archive's posting list for all 731
+days of 2024-2025: load always posts at 09:30, wind and solar at 09:55 (4-6 minutes
+before the deadline), and no posting was late or missing on any day. Solar is missing 3
+of about 18,300 postings over the period, none of them at 09:xx.
+
+**Findings.**
+
+- **The in-use load model is not always `X`.** Each posting carries eight load forecasts
+  (A3, A6, E, E1, E2, E3, M, X) and an `InUseFlag`. In the 2026-11-09 09:30 posting `X`
+  was flagged for every day, but in the 2024-11-02 09:30 posting the flag was on E (2-3
+  Nov), E3 (4 Nov) and M (5-9 Nov), never `X`, and `X` ran about 10% above E (45,700 vs
+  41,600 MW, 3 Nov HE 8). We therefore take the flagged row hour by hour. ERCOT's
+  presentations describe E-E3 (one in-house neural-network/regression model fed four
+  different weather forecasts), A3/A6 (older models that over-forecast very hot and
+  cold days) and M (a weighted average of the other six), sources: ERCOT WMWG
+  2021-09-22 "MTLF Performance", ERCOT Board 2024-06-11 "Load Forecasting". None defines
+  `X`; the 2019 overview says "Operators determine the active forecast".
+- **Solar labels the spring-forward day differently.** On the day clocks go forward,
+  wind and load skip hour-ending 3; solar skips hour-ending 2 and keeps 3. Seen in every
+  posting checked (four around 2024-03-10, one for 2025-03-09). Reading solar's 3 as
+  the hour 01:00-02:00 (labelled by the clock time at which it ended) is our
+  interpretation, not documented; solar is zero at that hour, so the values cannot
+  confirm it. `forecast_day_from_posting` relabels it, with a test.
+- **Archive files differ from the API's JSON.** Dates are `MM/DD/YYYY`, flags are `Y`/`N`,
+  load hours are `"1:00"` (not zero-padded) and wind/solar hours are integers. Solar's
+  actual-output column was renamed from `ACTUAL_SYSTEM_WIDE` (2024) to `SYSTEM_WIDE_GEN`
+  (2025); the forecast column names did not change.
+- **The archive listing uses a private gridstatus method**
+  (`ErcotAPI._get_historical_data_links`, gridstatus 0.36.0), the only way
+  it exposes. It may change without notice between versions.
+
+**Not yet known.** Whether these inputs improve any model under the walk-forward
+backtest (next step), and how often the in-use load model changes across 2024-2025.
+
 ## 2026-10-21 — first 13 days of live forecasts: a calm fortnight, close results
 
 **What this is.** The daily GitHub Actions job (`.github/workflows/daily_forecast.yml`)
