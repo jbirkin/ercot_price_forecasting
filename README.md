@@ -32,8 +32,8 @@ backtest):
 - Calendar: hour, day of week, month
 - Price lags: 24h, 48h and 168h, plus rolling statistics
 - System load and Houston temperature (optional inputs to the neural models)
-- Not used: wind and solar generation, which are the main drivers of price spikes and the obvious
-  next inputs to try
+- ERCOT's own forecasts of load, wind and solar for the day being predicted, as published before
+  the 10:00 Central bid deadline the day before (second results table below)
 
 ### Evaluation
 
@@ -70,11 +70,28 @@ code is now deterministic across runs, but this row has not been regenerated sin
 
 ### What actually happened
 
-**Every built model loses to doing nothing.** "Same hour yesterday" is not a strawman baseline here
-— it beats ridge, gradient boosting, and both neural nets on MAE, and it beats everything except
-ridge on capture ratio. The LSTM comes closest (9% worse on MAE) and does win on RMSE, meaning it
-avoids the single largest misses better than naive does, but that doesn't translate into more
-realized battery revenue.
+**On past prices alone, every built model loses to doing nothing.** "Same hour yesterday" is not a
+strawman baseline here — it beats ridge, gradient boosting, and both neural nets on MAE, and it
+beats everything except ridge on capture ratio. The LSTM comes closest (9% worse on MAE) and does
+win on RMSE, meaning it avoids the single largest misses better than naive does, but that doesn't
+translate into more realized battery revenue.
+
+**Given ERCOT's own load, wind and solar forecasts, ridge earns the most.** The same 640 days, with
+the three forecasts added as inputs (`data/ercot_2024_2025_fc_ercot.parquet`):
+
+| Model                           | MAE   | RMSE  | Spike recall | Capture ratio | Fit time |
+| ------------------------------- | ----- | ----- | ------------ | ------------- | -------- |
+| seasonal-naive 24h (unchanged)  | 11.55 | 49.88 | 0.458        | 0.803         | 0.1s     |
+| ridge + ERCOT forecasts         | 12.35 | 38.46 | 0.600        | **0.929**     | 5s       |
+| gradient boosting + ERCOT       | 11.47 | 46.14 | **0.665**    | 0.849         | 673s     |
+| PyTorch LSTM + ERCOT (2 seeds)  | 12.94 | 38.61 | 0.553        | 0.843         | ~2100s   |
+
+Ridge's capture ratio of 0.929 beats every other model by more than chance: a paired bootstrap
+over the 640 test days (`scripts/bootstrap_compare.py`) puts the gap at least +0.056 in every
+comparison. Every model improves with the forecasts, so the gain comes from the inputs rather than
+from model complexity. Naive still isn't beaten on MAE: gradient boosting's 11.47 against 11.55 is
+well within chance (95% range −1.08 to +0.99). The LSTM row is the mean of two seeds, which differ
+by 0.3 on MAE. Details are in the 2026-11-13 and 2026-11-16 logbook entries.
 
 **This is a live, ongoing investigation, not a shipped result.** Two follow-up experiments on the
 LSTM are logged in detail in `logbook/README.md`: feeding it past system load as an extra input and
@@ -99,7 +116,8 @@ Averages hide everything that matters in this market. For the LSTM:
   react early to a spike it has never been shown a comparable precedent for.
 - **48% of total error sits in the six evening-peak hours, 16:00–21:00** (a quarter of the day) —
   hour 19 alone carries 13%. This is consistent with the duck-curve pattern (solar output falling
-  while demand is still high), though the project currently has no solar data to confirm this.
+  while demand is still high), though it hasn't been checked against the solar forecasts that are
+  now an input.
 - **Peaks are systematically under-predicted.** On the worst day (2024-05-08) the actual peak hit
   $2,215.08/MWh against a forecast of $70.97 — an underprediction of over $2,100. That is the
   expected behaviour of an MSE-trained model on a heavy right tail (the loss function pays it to
@@ -125,7 +143,9 @@ A GitHub Actions job (`.github/workflows/daily_forecast.yml`) runs once a day. I
 and temperature from current sources, retrains seasonal-naive, ridge, gradient boosting and the LSTM
 on the last 90 days, forecasts tomorrow's 24 hourly prices, and scores earlier forecasts once their
 real prices have published. Results go to the `live-data` branch, which the dashboard's Live
-Forecast tab reads.
+Forecast tab reads. Since 2026-11-17 it also fetches ERCOT's load, wind and solar forecasts and
+runs ridge and gradient boosting with them, so the backtest result above can be checked on days
+no model has seen.
 
 The job is scheduled for 12:00 UTC, hours before ERCOT's day-ahead market for the next day closes
 at 10:00 Central, but GitHub starts scheduled jobs when it has capacity: from October to early
