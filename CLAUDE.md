@@ -21,10 +21,11 @@ fetchers and a next-day forecast script, and still needs a data-refresh script, 
 Live Forecast tab and deployment. `README.md` has the status checklist and headline
 results; `logbook/README.md` has every experiment and the open questions.
 
-`master` holds the published pipeline. The `future-covariates` branch (known-ahead
-inputs for the LSTM) is checked out separately as a git worktree at
-`~/Projects/ercot-fc-worktree`, so both branches can be used at once. Do not switch
-branches in either folder while a backtest is running from it.
+`master` holds the published pipeline, including the known-ahead inputs work that
+used to live on `future-covariates` (merged and deleted 2026-11-17, along with its
+worktree). Run new experiments on a normal branch in this folder. Do not switch
+branches while a backtest is running from it. The `live-data` branch is checked out
+as a worktree at `live-data/`, for the live job's outputs; never commit code there.
 
 ## Working agreements
 
