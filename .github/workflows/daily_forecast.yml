@@ -62,8 +62,27 @@ jobs:
         # them; inside live-data, so the publish step commits it for later runs.
         run: python -m scripts.refresh_data --out data/live.parquet --backfill live-data/backfill
 
+      - name: Fetch ERCOT's load, wind and solar forecasts
+        env:
+          ERCOT_API_USERNAME: ${{ secrets.ERCOT_API_USERNAME }}
+          ERCOT_API_PASSWORD: ${{ secrets.ERCOT_API_PASSWORD }}
+          ERCOT_PUBLIC_API_SUBSCRIPTION_KEY: ${{ secrets.ERCOT_PUBLIC_API_SUBSCRIPTION_KEY }}
+        # One file per forecast day, kept in live-data so each run only fetches the
+        # days it doesn't have (normally just tomorrow). 100 days back covers the
+        # 90-day training window. Each day uses the last posting before 10:00 Central
+        # the day before, so a run that starts late still can't see a later posting.
+        # If ERCOT's API is down, only the *_ercot models are lost, so don't fail.
+        continue-on-error: true
+        run: |
+          START=$(TZ=America/Chicago date -d "-100 days" +%F)
+          END=$(TZ=America/Chicago date -d "+1 day" +%F)
+          python -m scripts.fetch_ercot_forecasts --start "$START" --end "$END" \
+            --out live-data/ercot_forecasts.parquet
+
       - name: Produce next-day forecast
-        run: python -m scripts.forecast_next_day --data data/live.parquet --out results/live
+        run: >
+          python -m scripts.forecast_next_day --data data/live.parquet --out results/live
+          --ercot-forecasts live-data/ercot_forecasts.parquet
 
       - name: Add the forecast to the live-data checkout
         run: |

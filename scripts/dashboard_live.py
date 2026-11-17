@@ -56,7 +56,17 @@ MODELS = {
     "ridge": ("Ridge", SERIES_1),
     "gbm": ("Gradient boosting", SERIES_2),
     "torch_lstm": ("LSTM", SERIES_3),
+    "ridge_ercot": ("Ridge + ERCOT forecasts", SERIES_1),
+    "gbm_ercot": ("Gradient boosting + ERCOT forecasts", SERIES_2),
 }
+# The *_ercot models share their base model's colour and are drawn dotted, so each
+# pair reads as "the same model, with and without ERCOT's forecasts" rather than
+# needing two more colours from a palette validated for four.
+DOTTED = {"ridge_ercot", "gbm_ercot"}
+
+
+def _line(model: str, colour: str) -> dict:
+    return dict(color=colour, width=2, dash="dot" if model in DOTTED else None)
 
 
 def _read_long(path: Path) -> pd.DataFrame:
@@ -172,7 +182,7 @@ def forecast_figure(forecast: pd.DataFrame) -> go.Figure:
                 y=forecast[model],
                 name=label,
                 mode="lines",
-                line=dict(color=colour, width=2),
+                line=_line(model, colour),
                 hovertemplate=label + ": $%{y:,.1f}<extra></extra>",
             )
     fig.update_xaxes(tickformat="%H:%M", dtick=3 * 3600 * 1000)
@@ -249,7 +259,7 @@ def cumulative_revenue_figure(scores: pd.DataFrame) -> go.Figure:
                 y=m,
                 name=label,
                 mode="lines+markers",
-                line=dict(color=colour, width=2),
+                line=_line(model, colour),
                 marker=dict(size=7),
                 hovertemplate=label + ": $%{y:,.0f}<extra></extra>",
             )
@@ -412,7 +422,11 @@ def track_record_table(scores: pd.DataFrame) -> html.Table:
             + [html.Td(v, style=cell) for v in values]
         )
 
-    any_model = record.iloc[0]
+    # A model added later has fewer scored days than the rest. Its totals would cover a
+    # different, shorter stretch, so they're left blank until it has the full window
+    # rather than shown beside totals they can't be compared with.
+    full_days = record["days"].max()
+    any_model = record.loc[record["days"].idxmax()]
     rows = [
         tr(
             "Perfect foresight",
@@ -433,18 +447,15 @@ def track_record_table(scores: pd.DataFrame) -> html.Table:
                 if model in latest.index
                 else "-"
             )
-            rows.append(
-                tr(
-                    label,
-                    colour,
-                    [
-                        today,
-                        f"${r['revenue']:,.0f}",
-                        f"{r['captured']:.1%}",
-                        f"{r['mae']:.1f}",
-                    ],
-                )
-            )
+            if r["days"] < full_days:
+                totals = ["-", "-", "-"]
+            else:
+                totals = [
+                    f"${r['revenue']:,.0f}",
+                    f"{r['captured']:.1%}",
+                    f"{r['mae']:.1f}",
+                ]
+            rows.append(tr(label, colour, [today, *totals]))
     th = {
         **cell,
         "fontFamily": "inherit",
