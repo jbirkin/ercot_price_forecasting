@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-11-17T20:09:50+00:00",
+  "generated_at": "2026-11-18T19:42:26+00:00",
   "data_source": "data/live.parquet",
-  "data_ends": "2026-11-17 23:00:00-06:00",
-  "forecast_start": "2026-11-18 00:00:00-06:00",
-  "forecast_end": "2026-11-18 23:00:00-06:00",
+  "data_ends": "2026-11-18 23:00:00-06:00",
+  "forecast_start": "2026-11-19 00:00:00-06:00",
+  "forecast_end": "2026-11-19 23:00:00-06:00",
   "train_days": 90,
   "exog": [
     "load",
