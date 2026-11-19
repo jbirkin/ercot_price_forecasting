@@ -9,14 +9,6 @@ here), the project memory notes, and the work in progress on branch `block-boots
 
 ## Decisions waiting on Jack
 
-1. **Write up the block bootstrap.** `scripts/bootstrap_compare.py --block N` on branch
-   `block-bootstrap` (uncommitted). Rerunning every 2026-11-16 comparison at 7- and
-   14-day blocks: all capture claims hold (ridge + ERCOT still beats every model, low
-   end +0.052), six smaller verdicts drop (ridge + ERCOT's MAE gain over ridge, LSTM
-   seed 1's RMSE gain, ridge + ERCOT vs LSTM seed 0 on MAE and recall, vs seed 1 on F1,
-   and "worse than gradient boosting on recall"). Needs a logbook entry, the README
-   bootstrap sentence, and a commit. The run script and table are in the session
-   scratchpad, so rerun if lost (a few minutes on 6 cores). Checked.
 2. **Promote `load + temp_c` LSTM to the README headline table?** It beats the headline
    no-exog LSTM on MAE/RMSE/capture (2026-09-09 entry) but costs 75% more fit time, and
    naive still wins on MAE. README table still shows the no-exog row (12.59). Checked.
@@ -89,3 +81,6 @@ here), the project memory notes, and the work in progress on branch `block-boots
 - **Historical load-forecast vintages**: the Public Data API archive serves every hourly
   posting back past 2023; fetched for 2024-2025 on 2026-11-12 (fetcher 5413b5e, logbook
   c5f21cf).
+- **Block bootstrap** (was the logbook's "bootstrap treats days as independent"):
+  `--block N` in `scripts/bootstrap_compare.py`; at 7- and 14-day blocks every capture
+  result holds and six smaller verdicts drop. 2026-11-19 (62d2ad5).
