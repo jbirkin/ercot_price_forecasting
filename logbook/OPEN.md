@@ -92,4 +92,4 @@ here), the project memory notes, and the work in progress on branch `block-boots
 - **Net load as one input** (was item 4): `net_load_fc` from ERCOT's load, wind and solar
   forecasts. Small gains in every run (ridge MAE, gradient boosting spike precision and
   F1, and capture for gradient boosting with all four inputs); ridge still the best
-  revenue model. 2026-11-19 (COMMIT).
+  revenue model. 2026-11-19 (7b7fc97).
