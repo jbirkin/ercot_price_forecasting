@@ -259,7 +259,7 @@ This is the part that makes the numbers mean anything, so it is tested rather th
   forecast day. One caveat: the backtest lets those inputs run up to the last hour before the
   forecast day, which is later than a trader bidding at 10:00 would have them. The live job lags
   them by 24 hours for that reason, and the size of the effect on the backtest is unmeasured (see
-  Open Questions in the logbook). ERCOT's own load forecast is not used as an input. Tested by
+  `logbook/OPEN.md`). ERCOT's own load forecast is not used as an input. Tested by
   asserting the DL input channels contain price + calendar only when no exog is requested, and
   contain exactly the requested columns, in order, when it is.
 - **Known-ahead features are the one deliberate exception**, and it is a whitelist rather than a

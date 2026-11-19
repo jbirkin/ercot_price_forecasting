@@ -19,7 +19,14 @@ temporal CNN, real ERCOT data, miss analysis). **Phase 5 is in progress**: the
 dashboard's Backtest tab is built (`scripts/dashboard.py`); the live pipeline has its
 fetchers and a next-day forecast script, and still needs a data-refresh script, the
 Live Forecast tab and deployment. `README.md` has the status checklist and headline
-results; `logbook/README.md` has every experiment and the open questions.
+results; `logbook/README.md` has every experiment.
+
+## Open items
+
+Read `logbook/OPEN.md` at the start of every session. It is the one running list of
+everything still open (decisions, experiments, live-job issues, housekeeping). Add new
+items there as they come up, and move finished ones to its "Done" section with the
+date and commit.
 
 `master` holds the published pipeline, including the known-ahead inputs work that
 used to live on `future-covariates` (merged and deleted 2026-11-17, along with its

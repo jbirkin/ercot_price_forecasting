@@ -23,64 +23,8 @@ these notes say why it is that shape, what was tried, and what is still untested
 
 ## Open questions
 
-- **The backtest may give exogenous inputs a later cutoff than a trader would have.**
-  `walk_forward` forecasts day D+1 from history through the last hour of day D, for
-  every column. Under ERCOT's Nodal Protocols (Section 4, checked 2026-10-07 via NPRR
-  903 and related revision documents on ercot.com), day-ahead submissions for D+1 close
-  at 10:00 on day D, when clearing starts, and results including settlement point
-  prices are posted as soon as practicable and no later than 13:30. Day D's *prices* are known by then, having cleared on D-1. Day D's actual load
-  and temperature after about 10:00 are not. Runs using `--exog load temp_c` therefore
-  see roughly 14 hours of exogenous history that would not exist at bid time;
-  price-only runs are unaffected. Size of the effect is unmeasured. It also decides how
-  the live data file should treat its ragged end (2026-10-06 entry below).
-- **ERCOT's forecasts aren't in the live job yet.** They help ridge, gradient boosting
-  and the LSTM, and ridge with them is now the best revenue model at 0.929 capture
-  (2026-11-16 entry below). Still untried: net load as one input, the live job, and
-  outages.
-- **The bootstrap treats test days as independent.** Prices run in regimes that last
-  weeks, so neighbouring days aren't independent and the 95% intervals from
-  `scripts/bootstrap_compare.py` are probably a bit too narrow. Redrawing blocks of
-  days instead of single days would fix that; untested how much it changes.
-- **Single-seed LSTM comparisons elsewhere in this logbook predate the seed-spread
-  measurement** (0.25 MAE between two seeds of the same configuration). The
-  `load_90d` / `load_temp_90d` / `spike_alpha05` conclusions have not been re-read
-  against it.
-- **Historical load-forecast vintages** are unavailable through gridstatus (retention
-  is 5-7 days). ERCOT's Public Data API is now registered and reachable (2026-10-05
-  entry below) and may serve them; untested. Its actual-load endpoint does work.
-- **Whether to rebuild the dataset on the Public API's actual load** rather than the
-  settled report, so training and live inference share one source. Measured gap is
-  0.56%; closing it costs a full re-baseline.
-- **Deep models may be under-trained** rather than unsuited. `refit_every=14` over a
-  90-day window is a small budget; the gap to the naive baseline is a floor, not a
-  ceiling.
-- **Spike-weighted MSE at alpha=0.05 is a clear net loss** (2026-08-31 entry below).
-  Untested alternatives: a much smaller alpha (the two-fold quick test at 0.01 showed
-  no visible effect either way, so the damage may set in somewhere between 0.01 and
-  0.05); asymmetric loss (only penalize under-prediction on spikes, leave calm-day
-  behavior untouched); quantile loss targeting a high percentile instead of reweighting
-  the mean.
-- **Why `train_days=180` still underperforms `train_days=90` even excluding its
-  cold-start block** (2026-09-01 entry below). Two untested, undistinguished causes:
-  `epochs=60` may be insufficient for a training set twice the size (under-convergence,
-  not more information), or the extra months dilute recent signal with
-  less-representative older grid conditions. Would need an epoch sweep at
-  `train_days=180` (does more training time close the gap?) to tell them apart.
-- **The published `tf_tcn` row predates the determinism fix** (2026-09-15 entry below).
-  `src/tf_tcn.py` now calls `tf.keras.utils.set_random_seed` and
-  `enable_op_determinism()`, and predictions agree to 8 decimal places across separate
-  process invocations (commit 0d98fed). That pins future runs without recovering any
-  past number: the README row is still one draw from the nondeterministic code and has
-  not been regenerated. How wide the run-to-run spread was is unknown.
-- **`results/` is a shared mutable output directory** — `--out` defaults to it, so any run
-  overwrites the previous run's predictions, and they are gitignored so nothing is
-  recoverable. This has now caused one real data-consistency incident. The
-  `results/experiments/<name>/` convention exists but the default path does not follow it.
-- **`load + temp_c` beats the README's headline no-exog torch_lstm result on
-  MAE/RMSE/capture** (2026-09-09 entry below). Not yet decided whether to promote it
-  to the headline table — it costs 75% more fit time for the gain, and the headline
-  currently exists specifically to show "every model loses to naive," which this
-  result doesn't change (naive is still better on MAE).
+Moved to [OPEN.md](OPEN.md) on 2026-11-19: one running list of everything still open,
+with finished items kept under "Done".
 
 ## 2026-11-16 — ERCOT's forecasts in ridge and gradient boosting: ridge is now the best revenue model
 
