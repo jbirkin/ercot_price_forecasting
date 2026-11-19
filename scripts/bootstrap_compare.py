@@ -2,6 +2,10 @@
 
 Redraws the test days with replacement, recomputes every headline metric for both
 runs on the same redrawn days, and reports the middle 95% of "new minus old".
+
+With --block N the days are redrawn in runs of N consecutive days (a circular block
+bootstrap), so spells of similar weather stay together. --block 1 is the plain
+day-by-day bootstrap.
 """
 
 from __future__ import annotations
@@ -37,12 +41,25 @@ def score(actual: np.ndarray, pred: np.ndarray, pick: np.ndarray) -> dict:
     return summarize(frame)
 
 
+def block_pick(rng: np.random.Generator, n_days: int, block: int) -> np.ndarray:
+    """Day numbers for one redraw: random runs of `block` consecutive days.
+
+    The test period is treated as a loop, so a run starting near the end wraps
+    round to the first days. Runs are joined and trimmed to n_days.
+    """
+    n_blocks = -(-n_days // block)  # n_days / block, rounded up
+    starts = rng.integers(0, n_days, size=n_blocks)
+    days = (starts[:, None] + np.arange(block)) % n_days
+    return days.ravel()[:n_days]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("old", help="predictions parquet of the baseline run")
     ap.add_argument("new", help="predictions parquet of the new run")
     ap.add_argument("--draws", type=int, default=5000)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--block", type=int, default=1, help="days per block")
     args = ap.parse_args()
 
     old = pd.read_parquet(args.old)
@@ -58,7 +75,7 @@ def main() -> None:
     rng = np.random.default_rng(args.seed)
     diffs = []
     for _ in range(args.draws):
-        pick = rng.integers(0, n_days, size=n_days)
+        pick = block_pick(rng, n_days, args.block)
         a = score(actual, pred_old, pick)
         b = score(actual, pred_new, pick)
         diffs.append({m: b[m] - a[m] for m in METRICS})
@@ -67,7 +84,7 @@ def main() -> None:
     every_day = np.arange(n_days)
     full_old = score(actual, pred_old, every_day)
     full_new = score(actual, pred_new, every_day)
-    print(f"{n_days} days, {args.draws} draws \n")
+    print(f"{n_days} days, {args.draws} draws, blocks of {args.block} days\n")
     for m in METRICS:
         diff = full_new[m] - full_old[m]
         lo, hi = np.percentile(diffs[m], [2.5, 97.5])

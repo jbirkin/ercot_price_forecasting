@@ -87,10 +87,10 @@ the three forecasts added as inputs (`data/ercot_2024_2025_fc_ercot.parquet`):
 | PyTorch LSTM + ERCOT (2 seeds)  | 12.94 | 38.61 | 0.553        | 0.843         | ~2100s   |
 
 Ridge's capture ratio of 0.929 beats every other model by more than chance: a paired bootstrap
-over the 640 test days (`scripts/bootstrap_compare.py`) puts the gap at least +0.056 in every
-comparison. Every model improves with the forecasts, so the gain comes from the inputs rather than
+over the 640 test days (`scripts/bootstrap_compare.py`), redrawing them in 14-day blocks so that
+spells of similar weather stay together, puts the gap at least +0.052 in every comparison. Every model improves with the forecasts, so the gain comes from the inputs rather than
 from model complexity. Naive still isn't beaten on MAE: gradient boosting's 11.47 against 11.55 is
-well within chance (95% range −1.08 to +0.99). The LSTM row is the mean of two seeds, which differ
+well within chance (95% range −1.97 to +2.21). The LSTM row is the mean of two seeds, which differ
 by 0.3 on MAE. Details are in the 2026-11-13 and 2026-11-16 logbook entries.
 
 **This is a live, ongoing investigation, not a shipped result.** Two follow-up experiments on the

@@ -26,6 +26,63 @@ these notes say why it is that shape, what was tried, and what is still untested
 Moved to [OPEN.md](OPEN.md) on 2026-11-19: one running list of everything still open,
 with finished items kept under "Done".
 
+## 2026-11-19 — block bootstrap: the revenue result holds, six smaller verdicts don't
+
+**Why this ran.** The 2026-11-16 entry judged every comparison with a bootstrap that
+redraws the 640 test days one at a time, as if each day were independent. They aren't -
+prices run in spells of similar weather that last days to weeks, so a bad week for one
+model counts as seven separate pieces of evidence when it's really closer to one. That
+makes the 95% ranges too narrow, and the open question was by how much.
+
+**What changed.** `scripts/bootstrap_compare.py` now takes `--block N`. Instead of
+drawing 640 single days, each redraw picks random start days and takes N days in a row
+from each, joining them end to end (92 blocks of 7, or 46 of 14) and trimming to 640.
+The test period is treated as a loop, so a block that starts near the end wraps round to
+the first days - otherwise the last few days would get drawn less often than the rest.
+That's a circular block bootstrap. `--block 1` draws exactly the same random numbers as
+the old code, and it reproduced all nine comparisons from 2026-11-16 to the last
+decimal. The test days run 2024-03-31 to 2025-12-30 with no gaps, so N days in a row
+really is N calendar days.
+
+**The rule, set before looking.** Same seed (0) and 5,000 redraws as before, at blocks
+of 7 and 14 days, and a verdict only counts if it holds at both. Seven because a week
+covers the weekday-weekend cycle, fourteen as a check that seven isn't too short. Each
+comparison is `python -m scripts.bootstrap_compare OLD.parquet NEW.parquet --block 7`
+(and `--block 14`) on the same folders as the 2026-11-16 entry.
+
+**Results.** Of the 54 verdicts (9 comparisons, 6 metrics each), 33 passed with single
+days and 27 pass at both block lengths. Nothing that failed before passes now. The six
+that drop:
+
+| comparison | metric | 95% range, 1-day | 7-day | 14-day |
+|---|---|---|---|---|
+| ridge + ERCOT vs ridge | MAE | -1.310 to -0.317 | -1.576 to +0.000 | -1.692 to +0.107 |
+| LSTM + ERCOT seed 1 vs its baseline | RMSE | -2.746 to -0.521 | -3.017 to +0.050 | -3.307 to +0.531 |
+| ridge + ERCOT vs LSTM + ERCOT seed 0 | MAE | -1.377 to -0.077 | -1.550 to +0.087 | -1.638 to +0.183 |
+| ridge + ERCOT vs LSTM + ERCOT seed 0 | recall | +0.009 to +0.143 | -0.003 to +0.163 | -0.012 to +0.178 |
+| ridge + ERCOT vs LSTM + ERCOT seed 1 | F1 | +0.019 to +0.110 | +0.002 to +0.132 | -0.006 to +0.140 |
+| ridge + ERCOT vs gradient boosting + ERCOT ("worse") | recall | -0.122 to -0.013 | -0.130 to -0.001 | -0.132 to +0.000 |
+
+The last two pass at 7 days but not 14, so under the rule they don't count. Ridge's MAE
+gain over plain ridge is right on the edge at 7 days - the top of the range is +0.0005.
+
+Every capture result holds. Ridge + ERCOT's lead over every other model, with 14-day
+blocks: +0.076 to +0.186 over naive, +0.054 to +0.110 over gradient boosting + ERCOT,
++0.052 to +0.113 and +0.058 to +0.132 over the two LSTM seeds. So the low end across
+those comparisons is +0.052, down from +0.056. Each model's own capture gain from the
+forecasts holds too, the weakest being LSTM seed 1 at +0.034 to +0.137.
+
+**What this does and doesn't show.** The error measures widened much more than capture
+did. Ridge + ERCOT's MAE gap to naive went from -0.15 to +1.68 with single days to -0.85
+to +2.59 with 14-day blocks, and gradient boosting's from -1.08 to +0.99 to -1.97 to
++2.21, while the capture ranges moved by a few thousandths. My guess is that big price
+misses come in runs - a hot week is hard on every day of it - while a battery's revenue
+gap from one day to the next is closer to independent, but I haven't tested that.
+Looking at how correlated each metric's daily difference is from one day to the next
+would. Fourteen days is still a guess at how long the spells last, and I didn't try
+longer blocks: with 640 days there are only 46 blocks of 14, so there's less to redraw.
+Still one test period and one setting per model.
+
 ## 2026-11-16 — ERCOT's forecasts in ridge and gradient boosting: ridge is now the best revenue model
 
 **Why this ran.** The 2026-11-13 entry showed ERCOT's load, wind and solar forecasts
@@ -100,7 +157,9 @@ naive's 11.55, but the range is -1.08 to +0.99, so I can't claim any model beats
 on MAE. Ridge's MAE gap to naive is within luck too now (+0.80, range -0.15 to +1.68).
 All of this is one test period with one set of settings per model and no tuning, and
 the bootstrap treats days as independent, which probably makes the ranges a bit narrow
-(see open questions).
+(see open questions). **Update 2026-11-19:** with days redrawn in 7- and 14-day
+blocks, six verdicts no longer count, including ridge's MAE gain over plain ridge;
+every capture result holds (entry above).
 
 ## 2026-11-13 — ERCOT's own load, wind and solar forecasts: a big gain on spikes and revenue, none on MAE
 
