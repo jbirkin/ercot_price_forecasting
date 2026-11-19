@@ -18,10 +18,15 @@ here), the project memory notes, and the work in progress on branch `block-boots
 
 ## Experiments to run
 
-4. **Net load as one input**: ERCOT's load forecast minus its wind and solar forecasts,
-   as a single known-ahead column. Not built. (`src/features.py:49` already makes a
-   net_load from past actuals when both columns are present; this would be the forecast
-   version.) Checked.
+18. **Curved net load for ridge**: price climbs steeply once net load reaches the
+    expensive plants, which one straight-line weight can't follow. Try a squared term
+    or a hinge on `net_load_fc` (item 4 is done). Added 2026-11-19. Unchecked.
+19. **Why net load helps ridge's MAE**: net load ridge beat three-forecast ridge on
+    MAE (-0.35, holds at 7- and 14-day blocks) even though the three-forecast fits give
+    load about 1.5x the weight of wind or solar, not equal and opposite. Guess:
+    overfitting, with load's weight partly standing in for time of day. Test: compare
+    each model's training error with its test error; weights from
+    `scripts/ridge_forecast_weights.py`. Added 2026-11-19. Unchecked.
 5. **Outages as an input**: capacity offline for maintenance or breakdowns. Needs the
    right ERCOT report, how far ahead it's known, and an as-of rule like the 10:00 one.
    Nothing in the code. Checked.
@@ -84,3 +89,7 @@ here), the project memory notes, and the work in progress on branch `block-boots
 - **Block bootstrap** (was the logbook's "bootstrap treats days as independent"):
   `--block N` in `scripts/bootstrap_compare.py`; at 7- and 14-day blocks every capture
   result holds and six smaller verdicts drop. 2026-11-19 (62d2ad5).
+- **Net load as one input** (was item 4): `net_load_fc` from ERCOT's load, wind and solar
+  forecasts. Small gains in every run (ridge MAE, gradient boosting spike precision and
+  F1, and capture for gradient boosting with all four inputs); ridge still the best
+  revenue model. 2026-11-19 (COMMIT).

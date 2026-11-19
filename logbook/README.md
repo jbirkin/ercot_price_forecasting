@@ -26,6 +26,90 @@ these notes say why it is that shape, what was tried, and what is still untested
 Moved to [OPEN.md](OPEN.md) on 2026-11-19: one running list of everything still open,
 with finished items kept under "Done".
 
+## 2026-11-19 — net load as one input: small gains for both models, ridge still the best revenue model
+
+**Why this ran.** The 2026-11-16 entry guessed that price is close to a straight-line
+function of load minus wind and solar, which would explain why ridge uses ERCOT's
+forecasts so well. This tests the forecast version of that quantity directly. Net load
+here is `net_load_fc = load_fc - wind_fc - solar_fc`, added to
+`data/ercot_2024_2025_fc_ercot.parquet` by `scripts/add_ercot_forecasts.py`. All three
+forecasts come from the same posting before 10:00 the day before, so net load inherits
+the same as-of rule and adds no new leakage. Across the 17,521 hours it averages
+33,900 MW, and it goes below zero in 50 hours, as low as -5,634 MW, when ERCOT forecast
+more wind and solar than load. My reading is that the wind and solar forecasts are of
+what could be produced, not what's used, but I haven't checked ERCOT's definitions.
+
+**What I expected, written down before seeing any result.** Adding net load next to
+the three forecasts gives ridge nothing new, because net load is one particular choice
+of weights (+1, -1, -1) on columns it already has. Using it in their place is a real
+test, since it forces a GW of wind or solar to count exactly as much as a GW less of
+load. My guess was that this would make very little difference. Trees split on one
+column at a time, so for gradient boosting net load does add something: one split
+instead of several. So three runs: ridge with net load instead of the three, gradient
+boosting with net load instead of the three, and gradient boosting with all four.
+
+**Checking the baseline first.** I reran `ercot_fc_ridge` and `ercot_fc_gbm` on the
+rebuilt file (`netload_baseline_rerun`). All 15,360 hourly predictions matched for both
+models, with a largest difference of 0.0, so the new column changes nothing on its own.
+
+**The rule, set before looking.** Each run against the same model with the three
+forecasts, by `scripts/bootstrap_compare.py` at `--block 7` and `--block 14`, and a
+verdict only counts if it holds at both, as in the block bootstrap entry below.
+
+| model | folder | MAE | RMSE | precision | recall | F1 | capture |
+|---|---|---|---|---|---|---|---|
+| ridge + three forecasts | `ercot_fc_ridge` | 12.346 | 38.460 | 0.426 | 0.600 | 0.498 | 0.929 |
+| ridge + net load | `netload_ridge` | 12.000 | 38.462 | 0.458 | 0.603 | 0.521 | 0.926 |
+| gradient boosting + three forecasts | `ercot_fc_gbm` | 11.473 | 46.142 | 0.430 | 0.665 | 0.522 | 0.849 |
+| gradient boosting + net load | `netload_gbm` | 11.457 | 47.902 | 0.486 | 0.714 | 0.578 | 0.867 |
+| gradient boosting + three + net load | `netload_gbm_plus3` | 11.595 | 48.673 | 0.469 | 0.710 | 0.565 | 0.886 |
+
+Command for each new run:
+`python -m scripts.run_models --real --data data/ercot_2024_2025_fc_ercot.parquet --models ridge --future-exog net_load_fc`
+(and `--models gbm`, and `--models gbm --future-exog load_fc wind_fc solar_fc net_load_fc`),
+each with its own `--out`. Code at bb80ba2 plus the one-line change to
+`scripts/add_ercot_forecasts.py`.
+
+**Results.** Ridge with net load is better on MAE (-0.347, 95% range -0.698 to -0.043
+with 7-day blocks, -0.743 to -0.031 with 14) and spike precision (+0.032, +0.009 to
++0.056 at 14). Nothing else can be told apart, including capture (-0.003, -0.030 to
++0.015). Gradient boosting with net load instead of the three is better on spike
+precision (+0.056, +0.016 to +0.090 at 14) and F1 (+0.056, +0.019 to +0.087), and
+nothing else counts; its capture gain of +0.017 has a range of -0.014 to +0.047.
+Gradient boosting with all four is better on F1 (+0.043, +0.004 to +0.070) and capture
+(+0.036, +0.012 to +0.062). Its precision gain passes at 7 days but not at 14, so it
+doesn't count. Neither gradient boosting run's RMSE change counts, though both point
+the worse way (+1.76 and +2.53), as it did when the three forecasts first went in.
+
+**Is ridge still ahead?** Ridge with net load against gradient boosting with all four,
+the best gradient boosting run on revenue: ridge is better on capture (+0.040, +0.015
+to +0.069 at 14) and RMSE (-10.2, -22.2 to -0.6), and worse on recall (-0.107, -0.191
+to -0.029). MAE, precision and F1 can't be told apart. That's the same picture as
+2026-11-16: ridge earns more, gradient boosting catches more spikes.
+
+**Ridge's weights.** To see whether my guess rested on anything, I refitted both ridge
+models on every training window and read off their weights on the forecasts, in $/MWh
+per GW of forecast (`python -m scripts.ridge_forecast_weights`). In all 640 fits the
+three-forecast model gives load a positive weight and wind and solar negative ones, but
+not equal ones: the medians are +1.93 for load, -1.11 for wind and -1.28 for solar.
+Load's weight also moves the most over time, from 4.98 in the first quarter of 2024 to
+0.99 in the last of 2025. So the three-forecast fits don't land on equal and opposite
+weights, and forcing them to still forecast better on MAE. If the freer model also fits
+its own training window better, which I haven't checked, that's what overfitting looks
+like. My guess is that load's extra weight partly stands in for the time-of-day
+features, since load and hour of day rise and fall together, but I haven't tested that
+either. Comparing each model's error on its training window with its error on the test
+days would (item 19 in `OPEN.md`).
+
+**What this does and doesn't show.** Net load helps a little in every run, in a
+different place for each model: typical-hour error for ridge, spike precision for
+gradient boosting, and revenue only for gradient boosting with all four inputs. The
+ranking doesn't change. My guess that net load in place of the three would barely move
+ridge was right on revenue and wrong on MAE. Net load is still a straight line here, and
+price rises much faster than that once the expensive plants are needed, so a curved
+version is the obvious next try (item 18). Same caveats as before: one test period,
+one setting per model, no tuning, and nothing here in the live job yet.
+
 ## 2026-11-19 — block bootstrap: the revenue result holds, six smaller verdicts don't
 
 **Why this ran.** The 2026-11-16 entry judged every comparison with a bootstrap that
