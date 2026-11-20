@@ -74,6 +74,7 @@ here), the project memory notes, and the work in progress on branch `block-boots
 15. **`results/` is a shared output folder**: `--out` defaults to `results`
     (`scripts/run_models.py:222`), so a run without `--out` overwrites the previous
     run's gitignored predictions. Has caused one data-consistency incident. Checked.
+
 ## Done (move items here with date and commit)
 
 - **ERCOT's forecasts in the live job**: `ridge_ercot` and `gbm_ercot` added 2026-11-17
