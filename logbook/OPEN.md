@@ -16,8 +16,8 @@ here), the project memory notes, and the work in progress on branch `block-boots
    report, so training and the live job share one source. Gap is 0.56%; costs a full
    re-baseline. Unchecked.
 20. **Net load in the live job?** Which model, if any, gets `net_load_fc` in the daily
-    job (2026-11-19 entry: ridge with net load has the best MAE, gradient boosting with
-    all four the best gradient boosting capture). The README mentions net load only once
+    job (2026-11-19 entry: net load improves ridge's MAE, and gradient boosting with
+    all four has the best gradient boosting capture). The README mentions net load only once
     the live job uses it (Jack, 2026-11-20). Checked.
 
 ## Experiments to run
