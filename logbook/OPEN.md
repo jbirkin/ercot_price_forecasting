@@ -74,15 +74,6 @@ here), the project memory notes, and the work in progress on branch `block-boots
 15. **`results/` is a shared output folder**: `--out` defaults to `results`
     (`scripts/run_models.py:222`), so a run without `--out` overwrites the previous
     run's gitignored predictions. Has caused one data-consistency incident. Checked.
-16. **Stale lines in `CLAUDE.md`**: "Phase 5 is in progress ... still needs a
-    data-refresh script, the Live Forecast tab and deployment" (all done; README marks
-    Phase 5 complete); "The worktree's `.venv` is a symlink" (worktree deleted
-    2026-11-17); "On `future-covariates`, `predict` also accepts ..." (now on master).
-    Checked.
-17. **Stale line in `README.md`**: "ERCOT's own load forecast is not used as an input"
-    (README:262, in "How leakage is prevented"). It is, as a known-ahead input, since
-    2026-11-17. Checked.
-
 ## Done (move items here with date and commit)
 
 - **ERCOT's forecasts in the live job**: `ridge_ercot` and `gbm_ercot` added 2026-11-17
@@ -97,3 +88,6 @@ here), the project memory notes, and the work in progress on branch `block-boots
   forecasts. Small gains in every run (ridge MAE, gradient boosting spike precision and
   F1, and capture for gradient boosting with all four inputs); ridge still the best
   revenue model. 2026-11-19 (7b7fc97).
+- **Stale lines in `CLAUDE.md` and `README.md`** (were items 16 and 17): Phase 5 status,
+  the worktree symlink, `known_future` on master, and ERCOT's forecasts as known-ahead
+  inputs. 2026-11-20 (2ccbb58).
