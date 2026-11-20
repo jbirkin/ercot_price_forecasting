@@ -259,14 +259,17 @@ This is the part that makes the numbers mean anything, so it is tested rather th
   forecast day. One caveat: the backtest lets those inputs run up to the last hour before the
   forecast day, which is later than a trader bidding at 10:00 would have them. The live job lags
   them by 24 hours for that reason, and the size of the effect on the backtest is unmeasured (see
-  `logbook/OPEN.md`). ERCOT's own load forecast is not used as an input. Tested by
+  `logbook/OPEN.md`). ERCOT's own forecasts for the forecast day come in separately, as
+  known-ahead inputs (next point). Tested by
   asserting the DL input channels contain price + calendar only when no exog is requested, and
   contain exactly the requested columns, in order, when it is.
 - **Known-ahead features are the one deliberate exception**, and it is a whitelist rather than a
   relaxation. `--future-exog temp_c_fc` lets a model see named columns of the horizon rows, because
   some values genuinely are published before the origin: calendar encodings are arithmetic on the
   date, and `temp_c_fc` is the weather forecast as it stood about 24 hours earlier, from
-  Open-Meteo's previous-runs archive. Tomorrow's _observed_ temperature and _actual_ load remain
+  Open-Meteo's previous-runs archive. `load_fc`, `wind_fc` and `solar_fc` are ERCOT's own
+  load, wind and solar forecasts, each from the last posting before 10:00 Central the day before,
+  the bid deadline. Tomorrow's _observed_ temperature and _actual_ load remain
   excluded, because neither exists at a real bidding deadline. The harness slices the whitelist
   before handing anything over, so a model cannot reach what it was not given, and `walk_forward`
   refuses outright to whitelist the target column. Tested by a spy forecaster asserting that only

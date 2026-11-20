@@ -14,11 +14,10 @@ report only results that actually hold.
 
 ## Current phase
 
-**Phases 1-4 are complete** (data pipeline, baselines, gradient boosting, LSTM and
-temporal CNN, real ERCOT data, miss analysis). **Phase 5 is in progress**: the
-dashboard's Backtest tab is built (`scripts/dashboard.py`); the live pipeline has its
-fetchers and a next-day forecast script, and still needs a data-refresh script, the
-Live Forecast tab and deployment. `README.md` has the status checklist and headline
+**Phases 1-5 are complete** (data pipeline, baselines, gradient boosting, LSTM and
+temporal CNN, real ERCOT data, miss analysis, dashboard and live forecast). The daily
+live job runs on GitHub Actions and the dashboard is deployed on Render. Work now is
+the short list in `logbook/OPEN.md`. `README.md` has the status checklist and headline
 results; `logbook/README.md` has every experiment.
 
 ## Open items
@@ -62,11 +61,11 @@ as a worktree at `live-data/`, for the live job's outputs; never commit code the
 
 - Python 3.12, std `venv` at `.venv/`. There is no bare `python` on the PATH: run
   things as `.venv/bin/python -m pytest tests/ -q`, `.venv/bin/python -m scripts.<name>`.
-  The worktree's `.venv` is a symlink to this one.
 - `pandas` DataFrames indexed by tz-aware hourly `DatetimeIndex`; price column = `price`.
 - A "forecaster" implements the `Forecaster` protocol in `src/backtest.py`:
-  `.fit(history: pd.DataFrame)` then `.predict(horizon: int) -> np.ndarray`. On
-  `future-covariates`, `predict` also accepts an optional `known_future` frame.
+  `.fit(history: pd.DataFrame)` then `.predict(horizon: int) -> np.ndarray`.
+  `predict` also accepts an optional `known_future` frame (the `--future-exog` columns
+  for the forecast hours).
 - Backtest runs write to `results/experiments/<name>/` via `--out`; a full LSTM run is
   about 25-40 minutes on this laptop.
 
