@@ -237,35 +237,43 @@ def scored_day_figure(
     return _style(fig, 300, "Price ($/MWh)")
 
 
-def cumulative_revenue_figure(scores: pd.DataFrame) -> go.Figure:
-    """Running total of battery revenue per model, against perfect foresight."""
+def cumulative_captured_figure(scores: pd.DataFrame) -> go.Figure:
+    """Share of perfect-foresight revenue each model has captured so far.
+
+    Each point is the model's revenue to date divided by perfect foresight's over the
+    same days, so a model added later is on the same scale from its first day instead
+    of starting a dollar running total far below the others. The legend gives each
+    model's day count, because a line only a few days long can still swing a lot.
+    """
     fig = go.Figure()
-    best = scores.groupby("day")["best_revenue"].first().cumsum()
-    best.index = [_day_label(d) for d in best.index]
+    days = sorted(scores["day"].unique())
     fig.add_scatter(
-        x=best.index,
-        y=best,
+        x=[_day_label(d) for d in days],
+        y=[1.0] * len(days),
         name="Perfect foresight",
-        mode="lines+markers",
+        mode="lines",
         line=dict(color=DE_EMPHASIS, width=2, dash="dash"),
-        hovertemplate="Perfect foresight: $%{y:,.0f}<extra></extra>",
+        hovertemplate="Perfect foresight: 100%<extra></extra>",
     )
     for model, (label, colour) in MODELS.items():
-        m = scores[scores["model"] == model].set_index("day")["revenue"].cumsum()
-        m.index = [_day_label(d) for d in m.index]
+        m = scores[scores["model"] == model].set_index("day").sort_index()
         if len(m):
+            captured = m["revenue"].cumsum() / m["best_revenue"].cumsum()
+            name = f"{label} ({len(m)} days)"
             fig.add_scatter(
-                x=m.index,
-                y=m,
-                name=label,
+                x=[_day_label(d) for d in captured.index],
+                y=captured,
+                name=name,
                 mode="lines+markers",
                 line=_line(model, colour),
                 marker=dict(size=7),
-                hovertemplate=label + ": $%{y:,.0f}<extra></extra>",
+                hovertemplate=label + ": %{y:.1%}<extra></extra>",
             )
-    fig.update_xaxes(type="category")
-    fig.update_yaxes(rangemode="tozero")
-    return _style(fig, 260, "Cumulative revenue ($ per MW)")
+    fig.update_xaxes(type="category", categoryorder="array",
+                     categoryarray=[_day_label(d) for d in days])
+    _style(fig, 260, "Captured so far")
+    fig.update_yaxes(tickprefix="", tickformat=".0%")
+    return fig
 
 
 # --- layout ---------------------------------------------------------------------
@@ -541,7 +549,7 @@ def live_tab(data: dict) -> html.Div:
         record_body = [
             track_record_table(scores),
             dcc.Graph(
-                figure=cumulative_revenue_figure(scores),
+                figure=cumulative_captured_figure(scores),
                 config={"displayModeBar": False},
             ),
         ]
