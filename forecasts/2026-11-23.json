@@ -1,0 +1,22 @@
+{
+  "generated_at": "2026-11-22T18:46:07+00:00",
+  "data_source": "data/live.parquet",
+  "data_ends": "2026-11-22 23:00:00-06:00",
+  "forecast_start": "2026-11-23 00:00:00-06:00",
+  "forecast_end": "2026-11-23 23:00:00-06:00",
+  "train_days": 90,
+  "exog": [
+    "load",
+    "temp_c"
+  ],
+  "ercot_forecasts": "live-data/ercot_forecasts.parquet",
+  "models": [
+    "gbm",
+    "gbm_ercot",
+    "ridge",
+    "ridge_ercot",
+    "seasonal_naive_24h",
+    "torch_lstm"
+  ],
+  "code_commit": "26fce09b0cf33d31f1c29a82fd02b4903b97cdd7"
+}
