@@ -20,6 +20,18 @@ here), the project memory notes, and the work in progress on branch `block-boots
     all four has the best gradient boosting capture). The README mentions net load only once
     the live job uses it (Jack, 2026-11-20). Checked.
 
+21. **Make the repo public** (audit of all 129 commits, both branches, and all 48 Actions
+    run logs done 2026-11-20: no credentials, no personal details). Waiting on Jack:
+    (a) keep `jbirkin10@gmail.com` as author on past commits and use GitHub's noreply
+    address from now on? (b) commit the 11 uncommitted `results/experiments/` folders
+    from 2026-11-13 on plus `data/ercot_2024_2025_fc_ercot.parquet` (~5 MB) so README's
+    second table can be checked? (c) six README fixes: `data/ercot.parquet` ->
+    `data/ercot_2024_2025.parquet` (identical); LSTM+ERCOT capture 0.843 -> 0.842; fit
+    time ~2100s hides seed 0's 18,616s; soften unsourced "largest battery auto-bidding
+    market"; "every model improves" -> "every model's capture improves"; test counts
+    (leakage 15, data 15) and missing scripts in Layout. Then Jack flips visibility,
+    deletes Render's `GITHUB_TOKEN` and the token. Checked.
+
 ## Experiments to run
 
 18. **Curved net load for ridge**: price climbs steeply once net load reaches the
@@ -92,3 +104,5 @@ here), the project memory notes, and the work in progress on branch `block-boots
 - **Stale lines in `CLAUDE.md` and `README.md`** (were items 16 and 17): Phase 5 status,
   the worktree symlink, `known_future` on master, and ERCOT's forecasts as known-ahead
   inputs. 2026-11-20 (2ccbb58).
+- **Live tab chart**: cumulative dollars replaced by captured share so far, with day
+  counts, so models added later aren't shown as losing. 2026-11-20 (0bcd647).
