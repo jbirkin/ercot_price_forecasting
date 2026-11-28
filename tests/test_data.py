@@ -331,3 +331,64 @@ def test_solar_spring_forward_hour_3_is_read_as_hour_2():
     assert s.index[1] == pd.Timestamp("2024-03-10 01:00", tz="US/Central")
     assert s.index[2] == pd.Timestamp("2024-03-10 03:00", tz="US/Central")
     assert list(s) == list(range(23))
+
+
+# --- with_retries: ride out a brief refusal from ERCOT's API ---------------------
+
+
+def _http_error(status):
+    import requests
+
+    response = requests.Response()
+    response.status_code = status
+    return requests.HTTPError(f"{status} error", response=response)
+
+
+def test_with_retries_recovers_after_brief_refusals():
+    from src.data import with_retries
+
+    outcomes = [_http_error(403), _http_error(503), "data"]
+    waits_taken = []
+
+    def call():
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    assert with_retries(call, waits=(120, 300), sleep=waits_taken.append)() == "data"
+    assert waits_taken == [120, 300]
+
+
+def test_with_retries_gives_up_after_the_last_wait():
+    import pytest
+    import requests
+
+    from src.data import with_retries
+
+    calls = []
+
+    def call():
+        calls.append(1)
+        raise _http_error(403)
+
+    with pytest.raises(requests.HTTPError):
+        with_retries(call, waits=(1, 1), sleep=lambda s: None)()
+    assert len(calls) == 3
+
+
+def test_with_retries_does_not_retry_an_error_that_wont_change():
+    import pytest
+    import requests
+
+    from src.data import with_retries
+
+    calls = []
+
+    def call():
+        calls.append(1)
+        raise _http_error(404)
+
+    with pytest.raises(requests.HTTPError):
+        with_retries(call, waits=(1, 1), sleep=lambda s: None)()
+    assert len(calls) == 1

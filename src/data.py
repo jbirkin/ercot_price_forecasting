@@ -192,7 +192,48 @@ def _ercot_public_api():
     missing = [name for name in needed if not os.environ.get(name)]
     if missing:
         raise RuntimeError(f"missing environment variables: {missing}")
-    return ErcotAPI()
+    api = ErcotAPI()
+    # Every request gridstatus makes (hit_ercot_api, archive listings, downloads)
+    # goes through make_api_call, so wrapping it here covers them all.
+    api.make_api_call = with_retries(api.make_api_call)
+    return api
+
+
+# Seconds to wait before the second and third tries. On 2026-11-27 the live job's
+# first request got a 403 and the whole run stopped; the next day's run, with the
+# same credentials, worked. Retrying over a few minutes rides out a refusal like that.
+ERCOT_RETRY_WAITS = (120, 300)
+_RETRY_STATUSES = {403, 429, 500, 502, 503, 504}
+
+
+def with_retries(call, waits=ERCOT_RETRY_WAITS, sleep=None):
+    """Return ``call`` wrapped so a failed request is tried again after each wait
+    in ``waits``. Retries connection errors, timeouts, and the HTTP statuses in
+    ``_RETRY_STATUSES``; any other error (a 404, say) is raised at once, because
+    asking again won't change the answer."""
+    import time
+
+    import requests
+
+    sleep = sleep or time.sleep
+
+    def wrapped(*args, **kwargs):
+        for wait in (*waits, None):
+            try:
+                return call(*args, **kwargs)
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                error = exc
+            except requests.HTTPError as exc:
+                status = getattr(exc.response, "status_code", None)
+                if status not in _RETRY_STATUSES:
+                    raise
+                error = exc
+            if wait is None:
+                raise error
+            print(f"ERCOT API request failed ({error}); retrying in {wait}s", flush=True)
+            sleep(wait)
+
+    return wrapped
 
 
 def load_ercot_actual_load(start: str, end: str) -> pd.DataFrame:

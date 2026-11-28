@@ -68,7 +68,8 @@ here), the project memory notes, and the work in progress on branch `block-boots
 ## Live job
 
 11. **Live comparison logbook entry** once `ridge_ercot` and `gbm_ercot` have ~14 scored
-    days (first forecast was for 2026-11-18, so about 2026-12-02). First run with them
+    days (first forecast was for 2026-11-18; with 2026-11-28 missing, see item 22, the
+    14th scored day is 2026-12-02, scored on 2026-12-03). First run with them
     checked OK on 2026-11-17 (GitHub run 44165929789). Checked.
 12. **14-day totals stay blank** ("-") for any model with fewer scored days than the
     others. Agreed 2026-11-17; revisit if a missed run leaves a model permanently short.
@@ -77,6 +78,14 @@ here), the project memory notes, and the work in progress on branch `block-boots
     'generic' unit for NumPy timedelta is deprecated" at `scripts/refresh_data.py:59`,
     `:81` and `scripts/fetch_ercot_forecasts.py:80` (run 44165929789 log). A future
     NumPy or pandas upgrade could break the daily job. Cause not looked into. Checked.
+
+22. **Run failure 2026-11-27, retry added**: the scheduled run (46063295205) stopped at
+    "Refresh data" when ERCOT's Public Data API answered its first request with 403
+    Forbidden. No forecast exists for 2026-11-28 for any model, and none can be made
+    fairly now. Same credentials worked the next day; cause unknown (no ERCOT outage
+    notice found; Black Friday looks coincidental). `with_retries` in `src/data.py` now
+    retries every ERCOT API request after 2 and 5 minutes on 403, 429, 5xx, timeouts
+    and connection errors. Watch whether a retry ever fires in the run logs. Checked.
 
 ## Housekeeping
 
