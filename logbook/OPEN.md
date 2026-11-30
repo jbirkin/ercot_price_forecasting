@@ -26,12 +26,10 @@ here), the project memory notes, and the work in progress on branch `block-boots
     and cubespecfit; a rewrite would change every hash); this repo's local git config
     now uses the noreply address. (b) committed the 10 run folders cited in the
     logbook plus `data/ercot_2024_2025_fc_ercot.parquet`; `block_bootstrap/` (an
-    uncited one-off) stays uncommitted. Waiting on Jack: (c) six README fixes: `data/ercot.parquet` ->
-    `data/ercot_2024_2025.parquet` (identical); LSTM+ERCOT capture 0.843 -> 0.842; fit
-    time ~2100s hides seed 0's 18,616s; soften unsourced "largest battery auto-bidding
-    market"; "every model improves" -> "every model's capture improves"; test counts
-    (leakage 15, data 15) and missing scripts in Layout. Then Jack flips visibility,
-    deletes Render's `GITHUB_TOKEN` and the token. Checked.
+    uncited one-off) stays uncommitted (1ea7263). (c) README fixes made: committed data
+    path, LSTM capture 0.842, both seeds' fit times, softened battery-market claim,
+    "capture ratio improves", test counts and missing scripts in Layout. Next: Jack flips
+    visibility, deletes Render's `GITHUB_TOKEN` and the token. Checked.
 
 ## Experiments to run
 

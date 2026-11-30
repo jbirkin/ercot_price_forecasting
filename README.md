@@ -7,7 +7,7 @@ models, walk-forward backtesting, forecast-miss diagnosis, and a battery-dispatc
 
 ## Why ERCOT
 
-Texas is the largest battery auto-bidding market, and ERCOT publishes free high-frequency nodal/hub
+Texas has one of the largest grid battery fleets in the US, and ERCOT publishes free high-frequency nodal/hub
 prices, load, and generation data. Battery revenue is made by charging in cheap hours and
 discharging in expensive ones, meaning that a better price forecast directly translates to more
 revenue, which this project measures explicitly.
@@ -45,7 +45,7 @@ backtest):
 
 ## Results
 
-Real ERCOT data (`data/ercot.parquet`, 2024-01-01 to 2025-12-31, hourly): **640 folds**, 90-day
+Real ERCOT data (`data/ercot_2024_2025.parquet`, 2024-01-01 to 2025-12-31, hourly): **640 folds**, 90-day
 rolling training window, 24-hour horizon. Every model sees identical folds. Full experiment history
 and per-model diagnosis can be found in `logbook/README.md`, and this table gives the main results
 (`results/model_comparison.csv`).
@@ -84,11 +84,14 @@ the three forecasts added as inputs (`data/ercot_2024_2025_fc_ercot.parquet`):
 | seasonal-naive 24h (unchanged)  | 11.55 | 49.88 | 0.458        | 0.803         | 0.1s     |
 | ridge + ERCOT forecasts         | 12.35 | 38.46 | 0.600        | **0.929**     | 5s       |
 | gradient boosting + ERCOT       | 11.47 | 46.14 | **0.665**    | 0.849         | 673s     |
-| PyTorch LSTM + ERCOT (2 seeds)  | 12.94 | 38.61 | 0.553        | 0.843         | ~2100s   |
+| PyTorch LSTM + ERCOT (2 seeds)  | 12.94 | 38.61 | 0.553        | 0.842         | 2,093s / 18,616s* |
+
+\* Fit time for each seed: seed 1 took 2,093s and seed 0 took 18,616s. The cause of the gap
+wasn't recorded.
 
 Ridge's capture ratio of 0.929 beats every other model by more than chance: a paired bootstrap
 over the 640 test days (`scripts/bootstrap_compare.py`), redrawing them in 14-day blocks so that
-spells of similar weather stay together, puts the gap at least +0.052 in every comparison. Every model improves with the forecasts, so the gain comes from the inputs rather than
+spells of similar weather stay together, puts the gap at least +0.052 in every comparison. Every model's capture ratio improves with the forecasts, so the gain comes from the inputs rather than
 from model complexity. Naive still isn't beaten on MAE: gradient boosting's 11.47 against 11.55 is
 well within chance (95% range −1.97 to +2.21). The LSTM row is the mean of two seeds, which differ
 by 0.3 on MAE. Details are in the 2026-11-13 and 2026-11-16 logbook entries.
@@ -159,7 +162,7 @@ All six forecasters run under one harness and are compared on identical folds:
 
 ```bash
 python -m scripts.run_models --quick      # fast smoke run, synthetic data
-python -m scripts.run_models --real       # full backtest, real cached ERCOT data
+python -m scripts.run_models --real --data data/ercot_2024_2025.parquet  # full backtest, real ERCOT data
 python -m scripts.plot_results            # figures from the saved run
 python -m pytest tests/ -q                # leakage, loss-function, and data tests
 ```
@@ -224,20 +227,29 @@ src/
   metrics.py      # MAE/RMSE, spike precision/recall, dispatch revenue
 scripts/
   pull_data.py    # CLI: fetch + cache real ERCOT data
+  fetch_ercot_forecasts.py # CLI: ERCOT's load/wind/solar forecast postings from the API archive
+  add_ercot_forecasts.py   # CLI: join them (and net load) onto the backtest data file
   run_backtest.py # CLI: baselines only
   run_models.py   # CLI: all six models, one comparison table
   plot_results.py # CLI: figures from a saved run
+  bootstrap_compare.py     # CLI: paired block bootstrap between two saved runs
+  analyze_misses.py        # CLI: where and when a model's largest errors happen
+  ridge_forecast_weights.py # CLI: ridge's weights on ERCOT's forecasts at every origin
+  plot_*.py, spike_weight_quick_test.py # one-off figures and checks for logbook entries
   refresh_data.py      # CLI: build the live job's data file from current sources
+  live_fetch.py        # downloads the live-data branch for the deployed dashboard
   forecast_next_day.py # CLI: fit on recent history, predict the next 24h (live job)
   score_forecasts.py   # CLI: score past live forecasts once their prices publish
   dashboard.py         # Plotly Dash app: Backtest tab and app wiring
   dashboard_live.py    # the Live Forecast tab
   dashboard_style.py   # light and dark palettes (DASHBOARD_THEME)
+  wsgi.py              # entry point the Render deployment serves
 tests/
-  test_no_leakage.py  # 14 tests asserting no future data reaches a forecast
+  test_no_leakage.py  # 15 tests asserting no future data reaches a forecast
   test_losses.py      # 4 tests locking in weighted_mse_loss's spike-weighting behaviour
-  test_data.py        # 9 tests: load_weather DST/timezone handling, ERCOT's
-                      # HourEnding/DSTFlag conversion, and lag_columns
+  test_data.py        # 18 tests: load_weather DST/timezone handling, ERCOT's
+                      # HourEnding/DSTFlag conversion, lag_columns, and the
+                      # ERCOT API retry
   test_metrics.py     # 2 tests for score_day (per-day error and battery revenue)
   test_dashboard_live.py  # 2 tests for the Live Forecast tab's track record
   test_refit.py       # 1 test: a reused model builds its calendar for the day being forecast
@@ -247,7 +259,7 @@ tests/
 ## How leakage is prevented
 
 This is the part that makes the numbers mean anything, so it is tested rather than asserted
-(`tests/test_no_leakage.py`, 14 tests):
+(`tests/test_no_leakage.py`, 15 tests):
 
 - **The harness** refits at every origin on a window that ends strictly before the predicted block;
   folds never overlap.
