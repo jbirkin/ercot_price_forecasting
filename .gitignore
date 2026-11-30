@@ -14,6 +14,7 @@ outputs/
 # code and predictions can be regenerated; the rolling cache stays ignored.
 !data/ercot_2024_2025.parquet
 !data/ercot_2024_2025_fc.parquet
+!data/ercot_2024_2025_fc_ercot.parquet
 *.csv
 !sample_*.csv
 

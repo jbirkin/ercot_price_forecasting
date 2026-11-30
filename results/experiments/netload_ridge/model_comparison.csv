@@ -1,0 +1,2 @@
+model,mae,rmse,spike_threshold,spike_precision,spike_recall,spike_f1,dispatch_realized,dispatch_oracle,dispatch_capture_ratio,fit_seconds,note
+ridge,11.999732103400193,38.4618583210155,67.20199999999997,0.4579624134520277,0.6028645833333334,0.5205171444631816,101471.27900000001,109576.24,0.9260335908587483,4.7,"refit every origin, future_exog=('net_load_fc',)"

@@ -1,0 +1,22 @@
+{
+  "source": "real ERCOT (data/ercot_2024_2025_fc_ercot.parquet)",
+  "git_commit": "bb80ba2-dirty",
+  "train_days": 90,
+  "horizon": 24,
+  "step": 24,
+  "lookback": 168,
+  "refit_every": 14,
+  "epochs": 60,
+  "seed": 0,
+  "future_exog": [
+    "load_fc",
+    "wind_fc",
+    "solar_fc"
+  ],
+  "future_calendar": "full",
+  "n_folds": 640,
+  "models": [
+    "ridge",
+    "gbm"
+  ]
+}

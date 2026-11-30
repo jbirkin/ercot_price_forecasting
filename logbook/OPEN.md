@@ -21,11 +21,12 @@ here), the project memory notes, and the work in progress on branch `block-boots
     the live job uses it (Jack, 2026-11-20). Checked.
 
 21. **Make the repo public** (audit of all 129 commits, both branches, and all 48 Actions
-    run logs done 2026-11-20: no credentials, no personal details). Waiting on Jack:
-    (a) keep `jbirkin10@gmail.com` as author on past commits and use GitHub's noreply
-    address from now on? (b) commit the 11 uncommitted `results/experiments/` folders
-    from 2026-11-13 on plus `data/ercot_2024_2025_fc_ercot.parquet` (~5 MB) so README's
-    second table can be checked? (c) six README fixes: `data/ercot.parquet` ->
+    run logs done 2026-11-20: no credentials, no personal details). Decided 2026-11-30:
+    (a) past commits keep `jbirkin10@gmail.com` (already public in jbirkin.github.io
+    and cubespecfit; a rewrite would change every hash); this repo's local git config
+    now uses the noreply address. (b) committed the 10 run folders cited in the
+    logbook plus `data/ercot_2024_2025_fc_ercot.parquet`; `block_bootstrap/` (an
+    uncited one-off) stays uncommitted. Waiting on Jack: (c) six README fixes: `data/ercot.parquet` ->
     `data/ercot_2024_2025.parquet` (identical); LSTM+ERCOT capture 0.843 -> 0.842; fit
     time ~2100s hides seed 0's 18,616s; soften unsourced "largest battery auto-bidding
     market"; "every model improves" -> "every model's capture improves"; test counts

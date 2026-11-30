@@ -1,0 +1,2 @@
+model,mae,rmse,spike_threshold,spike_precision,spike_recall,spike_f1,dispatch_realized,dispatch_oracle,dispatch_capture_ratio,fit_seconds,note
+gbm,11.473416329657073,46.14185177890749,67.20199999999997,0.43013468013468015,0.6653645833333334,0.5224948875255624,93066.799,109576.24,0.8493337515505186,672.6,"refit every origin, future_exog=('load_fc', 'wind_fc', 'solar_fc')"
