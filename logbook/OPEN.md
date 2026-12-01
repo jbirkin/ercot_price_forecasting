@@ -28,8 +28,8 @@ here), the project memory notes, and the work in progress on branch `block-boots
     logbook plus `data/ercot_2024_2025_fc_ercot.parquet`; `block_bootstrap/` (an
     uncited one-off) stays uncommitted (1ea7263). (c) README fixes made: committed data
     path, LSTM capture 0.842, both seeds' fit times, softened battery-market claim,
-    "capture ratio improves", test counts and missing scripts in Layout. Next: Jack flips
-    visibility, deletes Render's `GITHUB_TOKEN` and the token. Checked.
+    "capture ratio improves", test counts and missing scripts in Layout. Pushed
+    2026-12-01 (d13d4cc). Next: Jack flips visibility, deletes Render's `GITHUB_TOKEN` and the token. Checked.
 
 ## Experiments to run
 
@@ -67,8 +67,9 @@ here), the project memory notes, and the work in progress on branch `block-boots
 ## Live job
 
 11. **Live comparison logbook entry** once `ridge_ercot` and `gbm_ercot` have ~14 scored
-    days (first forecast was for 2026-11-18; with 2026-11-28 missing, see item 22, the
-    14th scored day is 2026-12-02, scored on 2026-12-03). First run with them
+    days (first forecast was for 2026-11-18; with 2026-11-28 and 2026-12-01 missing,
+    see items 22 and 23, the 14th scored day is 2026-12-03, scored by that day's run,
+    provided no more days are missed). First run with them
     checked OK on 2026-11-17 (GitHub run 44165929789). Checked.
 12. **14-day totals stay blank** ("-") for any model with fewer scored days than the
     others. Agreed 2026-11-17; revisit if a missed run leaves a model permanently short.
@@ -85,6 +86,15 @@ here), the project memory notes, and the work in progress on branch `block-boots
     notice found; Black Friday looks coincidental). `with_retries` in `src/data.py` now
     retries every ERCOT API request after 2 and 5 minutes on 403, 429, 5xx, timeouts
     and connection errors. Watch whether a retry ever fires in the run logs. Checked.
+
+23. **Run failure 2026-11-30, weather retry added**: the scheduled run (46545570870,
+    started 18:29 Central, 12.5 h late) stopped at "Refresh data" when Open-Meteo's
+    weather archive failed three times, the last a 60 s read timeout (the first two
+    errors weren't logged). The old waits were only 2 and 4 s, and the ERCOT retry
+    didn't cover it. No forecast exists for 2026-12-01. `load_weather` and
+    `load_weather_forecast` now use `with_retries` (2 and 5 minutes) and print each
+    failed try. A manual run on 2026-12-01 (46706824292, 11:45 Central) was started to
+    forecast 2026-12-02 before its prices published. Checked.
 
 ## Housekeeping
 

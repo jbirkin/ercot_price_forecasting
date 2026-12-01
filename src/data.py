@@ -201,16 +201,17 @@ def _ercot_public_api():
 
 # Seconds to wait before the second and third tries. On 2026-11-27 the live job's
 # first request got a 403 and the whole run stopped; the next day's run, with the
-# same credentials, worked. Retrying over a few minutes rides out a refusal like that.
-ERCOT_RETRY_WAITS = (120, 300)
+# same credentials, worked. On 2026-11-30 Open-Meteo stopped responding and three tries
+# a few seconds apart all failed. Retrying over a few minutes rides out both.
+RETRY_WAITS = (120, 300)
 _RETRY_STATUSES = {403, 429, 500, 502, 503, 504}
 
 
-def with_retries(call, waits=ERCOT_RETRY_WAITS, sleep=None):
+def with_retries(call, waits=RETRY_WAITS, sleep=None, name="ERCOT API"):
     """Return ``call`` wrapped so a failed request is tried again after each wait
     in ``waits``. Retries connection errors, timeouts, and the HTTP statuses in
     ``_RETRY_STATUSES``; any other error (a 404, say) is raised at once, because
-    asking again won't change the answer."""
+    asking again won't change the answer. ``name`` labels the service in the log."""
     import time
 
     import requests
@@ -221,7 +222,11 @@ def with_retries(call, waits=ERCOT_RETRY_WAITS, sleep=None):
         for wait in (*waits, None):
             try:
                 return call(*args, **kwargs)
-            except (requests.ConnectionError, requests.Timeout) as exc:
+            except (
+                requests.ConnectionError,
+                requests.Timeout,
+                requests.exceptions.ChunkedEncodingError,  # dropped mid-response
+            ) as exc:
                 error = exc
             except requests.HTTPError as exc:
                 status = getattr(exc.response, "status_code", None)
@@ -230,7 +235,7 @@ def with_retries(call, waits=ERCOT_RETRY_WAITS, sleep=None):
                 error = exc
             if wait is None:
                 raise error
-            print(f"ERCOT API request failed ({error}); retrying in {wait}s", flush=True)
+            print(f"{name} request failed ({error}); retrying in {wait}s", flush=True)
             sleep(wait)
 
     return wrapped
@@ -514,10 +519,8 @@ def _open_meteo_hourly(
     bugs and is the reason this is one function rather than two copies.
 
     Open-Meteo's free tier is occasionally flaky (observed: 502s and read timeouts on
-    ~1 in 3 calls during development), so this retries a few times before giving up.
+    ~1 in 3 calls during development), so failed requests are retried (with_retries).
     """
-    import time
-
     import requests
 
     coords = {"houston": (29.76, -95.37)}
@@ -532,17 +535,13 @@ def _open_meteo_hourly(
         "hourly": variable,
         "timezone": "UTC",
     }
-    last_exc: Exception | None = None
-    for attempt in range(3):
-        try:
-            resp = requests.get(host, params=params, timeout=60)
-            resp.raise_for_status()
-            break
-        except requests.exceptions.RequestException as exc:
-            last_exc = exc
-            time.sleep(2 * (attempt + 1))
-    else:
-        raise last_exc
+
+    def fetch():
+        resp = requests.get(host, params=params, timeout=60)
+        resp.raise_for_status()
+        return resp
+
+    resp = with_retries(fetch, name="Open-Meteo")()
     hourly = resp.json()["hourly"]
 
     # Requested in UTC rather than local time: UTC has no DST transitions, so there is

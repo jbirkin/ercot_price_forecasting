@@ -247,9 +247,9 @@ scripts/
 tests/
   test_no_leakage.py  # 15 tests asserting no future data reaches a forecast
   test_losses.py      # 4 tests locking in weighted_mse_loss's spike-weighting behaviour
-  test_data.py        # 18 tests: load_weather DST/timezone handling, ERCOT's
+  test_data.py        # 19 tests: load_weather DST/timezone handling, ERCOT's
                       # HourEnding/DSTFlag conversion, lag_columns, and the
-                      # ERCOT API retry
+                      # ERCOT API and weather retries
   test_metrics.py     # 2 tests for score_day (per-day error and battery revenue)
   test_dashboard_live.py  # 2 tests for the Live Forecast tab's track record
   test_refit.py       # 1 test: a reused model builds its calendar for the day being forecast

@@ -333,7 +333,7 @@ def test_solar_spring_forward_hour_3_is_read_as_hour_2():
     assert list(s) == list(range(23))
 
 
-# --- with_retries: ride out a brief refusal from ERCOT's API ---------------------
+# --- with_retries: ride out a brief outage at ERCOT's API or Open-Meteo -----------
 
 
 def _http_error(status):
@@ -392,3 +392,22 @@ def test_with_retries_does_not_retry_an_error_that_wont_change():
     with pytest.raises(requests.HTTPError):
         with_retries(call, waits=(1, 1), sleep=lambda s: None)()
     assert len(calls) == 1
+
+
+def test_load_weather_retries_a_timeout_with_the_long_waits(monkeypatch, capsys):
+    import requests
+
+    outcomes = [requests.ReadTimeout("timed out"), _http_error(502)]
+    waits_taken = []
+
+    def fake_get(*args, **kwargs):
+        if outcomes:
+            raise outcomes.pop(0)
+        return _fake_open_meteo_response(start_date="2024-03-09")
+
+    monkeypatch.setattr("requests.get", fake_get)
+    monkeypatch.setattr("time.sleep", waits_taken.append)
+    result = load_weather(start="2024-03-09", end="2024-03-11")
+    assert len(result) > 0
+    assert waits_taken == [120, 300]
+    assert "Open-Meteo request failed (timed out); retrying in 120s" in capsys.readouterr().out
