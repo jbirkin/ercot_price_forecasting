@@ -82,8 +82,9 @@ here), the project memory notes, and the work in progress on branch `block-boots
     errors weren't logged). The old waits were only 2 and 4 s, and the ERCOT retry
     didn't cover it. No forecast exists for 2026-12-01. `load_weather` and
     `load_weather_forecast` now use `with_retries` (2 and 5 minutes) and print each
-    failed try. A manual run on 2026-12-01 (46706824292, 11:45 Central) was started to
-    forecast 2026-12-02 before its prices published. Checked.
+    failed try (8447bf0, pushed 2026-12-01; no scheduled run on it checked yet). A manual
+    run on 2026-12-01 (46706824292) published the 2026-12-02 forecast at 11:47 Central,
+    before that day's prices. Checked.
 
 ## Housekeeping
 
@@ -119,4 +120,5 @@ here), the project memory notes, and the work in progress on branch `block-boots
   committed (1ea7263), with README fixes (d13d4cc); `block_bootstrap/` (an uncited one-off)
   stays uncommitted. Public since 2026-12-01. The deployed dashboard now downloads
   `live-data` without a login; Jack deleted Render's `GITHUB_TOKEN` and the token, and
-  its lines are gone from `render.yaml`. Secret scanning is on.
+  its lines are gone from `render.yaml`. Secret scanning and push protection
+  are on.
