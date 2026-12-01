@@ -20,17 +20,6 @@ here), the project memory notes, and the work in progress on branch `block-boots
     all four has the best gradient boosting capture). The README mentions net load only once
     the live job uses it (Jack, 2026-11-20). Checked.
 
-21. **Make the repo public** (audit of all 129 commits, both branches, and all 48 Actions
-    run logs done 2026-11-20: no credentials, no personal details). Decided 2026-11-30:
-    (a) past commits keep `jbirkin10@gmail.com` (already public in jbirkin.github.io
-    and cubespecfit; a rewrite would change every hash); this repo's local git config
-    now uses the noreply address. (b) committed the 10 run folders cited in the
-    logbook plus `data/ercot_2024_2025_fc_ercot.parquet`; `block_bootstrap/` (an
-    uncited one-off) stays uncommitted (1ea7263). (c) README fixes made: committed data
-    path, LSTM capture 0.842, both seeds' fit times, softened battery-market claim,
-    "capture ratio improves", test counts and missing scripts in Layout. Pushed
-    2026-12-01 (d13d4cc). Next: Jack flips visibility, deletes Render's `GITHUB_TOKEN` and the token. Checked.
-
 ## Experiments to run
 
 18. **Curved net load for ridge**: price climbs steeply once net load reaches the
@@ -124,3 +113,10 @@ here), the project memory notes, and the work in progress on branch `block-boots
   inputs. 2026-11-20 (2ccbb58).
 - **Live tab chart**: cumulative dollars replaced by captured share so far, with day
   counts, so models added later aren't shown as losing. 2026-11-20 (0bcd647).
+- **Repo made public** (was item 21): audit of all commits, both branches and all Actions
+  logs on 2026-11-20 found no credentials. Past commits keep the Gmail address, new ones
+  use the noreply address; the 10 run folders and the data file the logbook cites were
+  committed (1ea7263), with README fixes (d13d4cc); `block_bootstrap/` (an uncited one-off)
+  stays uncommitted. Public since 2026-12-01. The deployed dashboard now downloads
+  `live-data` without a login; Jack deleted Render's `GITHUB_TOKEN` and the token, and
+  its lines are gone from `render.yaml`. Secret scanning is on.

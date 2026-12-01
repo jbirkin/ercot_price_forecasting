@@ -13,5 +13,3 @@ services:
         value: 3.12.12
       - key: LIVE_DATA_REPO
         value: jbirkin/ercot_price_forecasting
-      - key:  GITHUB_TOKEN
-        sync: false
