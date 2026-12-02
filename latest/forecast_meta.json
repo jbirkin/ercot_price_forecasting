@@ -1,9 +1,9 @@
 {
-  "generated_at": "2026-12-01T17:47:14+00:00",
+  "generated_at": "2026-12-02T09:37:15+00:00",
   "data_source": "data/live.parquet",
-  "data_ends": "2026-12-01 23:00:00-06:00",
-  "forecast_start": "2026-12-02 00:00:00-06:00",
-  "forecast_end": "2026-12-02 23:00:00-06:00",
+  "data_ends": "2026-12-02 23:00:00-06:00",
+  "forecast_start": "2026-12-03 00:00:00-06:00",
+  "forecast_end": "2026-12-03 23:00:00-06:00",
   "train_days": 90,
   "exog": [
     "load",
@@ -18,5 +18,5 @@
     "seasonal_naive_24h",
     "torch_lstm"
   ],
-  "code_commit": "9e71c648bd90ffee1888e7308b9f209063887556"
+  "code_commit": "2741f73576fac1086192bd17bb351871e5af28ec"
 }
