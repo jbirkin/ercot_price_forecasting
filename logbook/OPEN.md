@@ -108,7 +108,7 @@ here), the project memory notes, and the work in progress on branch `block-boots
 - **Live comparison logbook entry** (was item 11): 14 scored days, 2026-11-18 to
   2026-12-03. Revenue claim holds (ridge_ercot not clearly beaten); "nothing beats naive
   on MAE" contradicted by gbm_ercot and ridge (day-level bootstrap). 2026-12-03 logbook
-  entry, commit pending.
+  entry, 4df4306 (pushed 2026-12-03). Project paused in Pulse after this.
 - **ERCOT's forecasts in the live job**: `ridge_ercot` and `gbm_ercot` added 2026-11-17
   (6fdab17, backfill d9b05df on `live-data`); first run checked the same day.
 - **Historical load-forecast vintages**: the Public Data API archive serves every hourly
