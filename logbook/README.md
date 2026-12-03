@@ -26,6 +26,62 @@ these notes say why it is that shape, what was tried, and what is still untested
 Moved to [OPEN.md](OPEN.md) on 2026-11-19: one running list of everything still open,
 with finished items kept under "Done".
 
+## 2026-12-03 — live forecasts vs. the backtest: revenue claim holds, "nothing beats naive on MAE" doesn't
+
+**Why this ran.** The backtest's two headline claims come from replaying 640 past days.
+The live job's forecasts are published before the prices they predict exist, so they
+are a test the backtest can't have leaked into. This asks whether 14 live days look
+like what the backtest said (OPEN item 11).
+
+**Plan, agreed before computing.** All six live models on the same 14 days
+(2026-11-18 to 2026-12-03, without 2026-11-28 and 2026-12-01, when no forecast was
+made). Measures: MAE, and capture ratio as total revenue over total perfect-foresight
+revenue. Agreement is judged on rankings, not levels, because MAE mostly tracks how
+volatile prices were. Uncertainty: paired day-by-day bootstrap
+(`scripts/bootstrap_compare.py --block 1`, 5,000 draws, seed 0); a gap whose 95% range
+crosses zero is "can't tell", neither agreement nor disagreement. Ten gaps:
+`ridge_ercot` against each other model on capture ratio, and each learned model against
+`seasonal_naive_24h` on MAE. Live `torch_lstm` is fed past load and temperature, so its
+backtest counterpart is the mean of the two load + temp_c runs (2026-09-09 entry: MAE
+12.67, capture ratio 0.738), not the README's prices-only row.
+
+**Expected (written 2026-12-03, before computing):** `ridge_ercot` has the highest
+capture ratio of the six live models, and no model beats `seasonal_naive_24h` on MAE by
+a gap whose 95% range excludes zero. With 14 days, most gaps should read "can't tell".
+The backtest is contradicted if any model's capture ratio is clearly above
+`ridge_ercot`'s, or any model clearly beats naive on MAE.
+
+**Result.** `python -m scripts.live_bootstrap_files --start 2026-11-18 --end 2026-12-03
+--out results/experiments/live_14d` rebuilds each model's hourly forecasts and actuals
+and reproduces `scores.csv`'s MAE and revenue exactly for every model. Gaps are from
+`scripts/bootstrap_compare.py --block 1` on those files; "worse"/"better" means the 95%
+range excludes zero.
+
+| Model | MAE ($/MWh) | Capture ratio | Capture vs `ridge_ercot`, 95% range | MAE vs naive, 95% range |
+|---|---|---|---|---|
+| gbm_ercot | 5.53 | 0.838 | +0.027 [−0.019, +0.101] can't tell | −2.56 [−4.25, −1.04] better |
+| ridge_ercot | 7.87 | 0.810 | – | −0.22 [−2.88, +2.94] can't tell |
+| ridge | 6.56 | 0.796 | −0.015 [−0.147, +0.116] can't tell | −1.53 [−3.07, −0.10] better |
+| seasonal naive 24h | 8.09 | 0.692 | −0.118 [−0.308, +0.095] can't tell | – |
+| gbm | 7.60 | 0.648 | −0.162 [−0.295, −0.008] worse | −0.49 [−2.49, +1.29] can't tell |
+| torch_lstm | 9.86 | 0.581 | −0.229 [−0.379, −0.085] worse | +1.77 [−0.03, +3.57] can't tell |
+
+Perfect-foresight revenue over the 14 days was $1,109.55 for every model (same prices).
+
+**Verdict against the prediction.** Claim (a) holds under the agreed rule: `gbm_ercot`'s
+capture ratio is higher than `ridge_ercot`'s, but the gap can't be told from zero, and
+`ridge_ercot` is clearly ahead of `gbm` and `torch_lstm`. Claim (b) is contradicted on
+these 14 days: `gbm_ercot` and prices-only `ridge` both beat naive on MAE with ranges
+that exclude zero.
+
+**Caveats (interpretation, not findings).** A day-by-day bootstrap understates
+uncertainty when neighbouring days are alike; the backtest moved to 14-day blocks for
+that reason, and six smaller verdicts didn't survive (2026-11-19 entry). Ridge's upper
+bound of −0.10 is close enough to zero that it may not survive blocks either. With ten
+comparisons at 95%, one false "better" or "worse" somewhere is quite likely. Ridge's
+lower MAE than `ridge_ercot` (6.56 against 7.87) is also within chance: the direct gap
+is −1.31, 95% [−4.51, +1.67].
+
 ## 2026-11-19 — net load as one input: small gains for both models, ridge still the best revenue model
 
 **Why this ran.** The 2026-11-16 entry guessed that price is close to a straight-line

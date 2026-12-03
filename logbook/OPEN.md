@@ -55,11 +55,6 @@ here), the project memory notes, and the work in progress on branch `block-boots
 
 ## Live job
 
-11. **Live comparison logbook entry** once `ridge_ercot` and `gbm_ercot` have ~14 scored
-    days (first forecast was for 2026-11-18; with 2026-11-28 and 2026-12-01 missing,
-    see items 22 and 23, the 14th scored day is 2026-12-03, scored by that day's run,
-    provided no more days are missed). First run with them
-    checked OK on 2026-11-17 (GitHub run 44165929789). Checked.
 12. **14-day totals stay blank** ("-") for any model with fewer scored days than the
     others. Agreed 2026-11-17; revisit if a missed run leaves a model permanently short.
     Unchecked.
@@ -86,6 +81,19 @@ here), the project memory notes, and the work in progress on branch `block-boots
     run on 2026-12-01 (46706824292) published the 2026-12-02 forecast at 11:47 Central,
     before that day's prices. Checked.
 
+24. **Rerun the live comparison at ~28 days with 7-day blocks**: the 14-day check
+    (2026-12-03 logbook entry) used a day-by-day bootstrap, which understates
+    uncertainty when neighbouring days are alike. Two MAE "better" verdicts (gbm_ercot
+    and ridge against naive) may not survive. Rerun with `scripts/live_bootstrap_files.py`
+    and `bootstrap_compare.py --block 7`. Unchecked.
+
+25. **Does `ridge_ercot` carry a level offset live?** Its live MAE (7.87) is worse than
+    prices-only ridge (6.56, gap within chance) while its capture ratio is slightly
+    higher, the same "right shape, wrong level" pattern as the backtest. Hypothesis
+    (not tested): December's load forecasts sit above the Sept-Nov training window and
+    a straight-line model extrapolates the level. Test: is its mean error
+    (prediction minus actual) over the 14 days clearly non-zero? Unchecked.
+
 ## Housekeeping
 
 14. **README's TF temporal CNN row predates the determinism fix** (0d98fed): one draw
@@ -97,6 +105,10 @@ here), the project memory notes, and the work in progress on branch `block-boots
 
 ## Done (move items here with date and commit)
 
+- **Live comparison logbook entry** (was item 11): 14 scored days, 2026-11-18 to
+  2026-12-03. Revenue claim holds (ridge_ercot not clearly beaten); "nothing beats naive
+  on MAE" contradicted by gbm_ercot and ridge (day-level bootstrap). 2026-12-03 logbook
+  entry, commit pending.
 - **ERCOT's forecasts in the live job**: `ridge_ercot` and `gbm_ercot` added 2026-11-17
   (6fdab17, backfill d9b05df on `live-data`); first run checked the same day.
 - **Historical load-forecast vintages**: the Public Data API archive serves every hourly
